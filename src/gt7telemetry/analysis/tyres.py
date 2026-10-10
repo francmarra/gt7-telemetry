@@ -13,6 +13,7 @@ REFUEL_WINDOW = "2s"  # ... within 2 s
 TYRE_CHANGE_DROP_C = 15.0  # all four temperatures drop >= 15 °C ...
 TYRE_CHANGE_WINDOW = "3s"  # ... within 3 s
 STOP_MERGE_S = 30.0
+RESTART_IGNORE_S = 10.0  # fuel/temperature resets right after a race restart are not stops
 MIN_TREND_LAPS = 3
 
 
@@ -62,25 +63,34 @@ def pct_in_window(frames: pd.DataFrame, window: TempWindow | None) -> dict[str, 
 
 
 def detect_pit_stops(frames: pd.DataFrame) -> list[int]:
-    """lap_ids where a pit stop happened: a refuel or a sudden drop of all four tyre temps."""
-    if frames.empty:
+    """lap_ids where a pit stop happened: a refuel or a sudden drop of all four tyre temps.
+
+    Only frames on track and not paused/loading are considered, and changes right after a
+    race restart (lap counter going backwards) are ignored.
+    """
+    live = frames[frames["on_track"] & ~frames["paused"] & ~frames["loading"]]
+    if live.empty:
         return []
-    timed = frames.set_index(pd.to_datetime(frames["t_recv"], unit="s"))
+    t = live["t_recv"].cummax()  # a backwards clock step must not break the rolling windows
+    timed = live.set_index(pd.to_datetime(t, unit="s"))
     fuel = timed["fuel"]
     refuel = (fuel - fuel.rolling(REFUEL_WINDOW).min()) > REFUEL_FRACTION * timed["fuel_capacity"]
     tyre_change = pd.Series(True, index=timed.index)
     for w in WHEELS:
         temp = timed[f"tyre_temp_{w}"]
         tyre_change &= (temp.rolling(TYRE_CHANGE_WINDOW).max() - temp) >= TYRE_CHANGE_DROP_C
-    events = (refuel | tyre_change).to_numpy()
+    times = t.to_numpy()
+    restarts = times[(live["lap"] < live["lap"].shift()).to_numpy()]
+    after_restart = np.zeros(len(times), dtype=bool)
+    for r in restarts:
+        after_restart |= (times >= r) & (times - r <= RESTART_IGNORE_S)
+    events = (refuel | tyre_change).to_numpy() & ~after_restart
     stops: list[int] = []
     last_t = -np.inf
-    for t, lap_id in zip(
-        frames["t_recv"].to_numpy()[events], frames["lap_id"].to_numpy()[events], strict=True
-    ):
-        if t - last_t > STOP_MERGE_S and int(lap_id) not in stops:
+    for ts, lap_id in zip(times[events], live["lap_id"].to_numpy()[events], strict=True):
+        if ts - last_t > STOP_MERGE_S and int(lap_id) not in stops:
             stops.append(int(lap_id))
-        last_t = t
+        last_t = ts
     return stops
 
 

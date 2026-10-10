@@ -1,8 +1,12 @@
 """Build synthetic GT7 packets for tests (plain or encrypted)."""
 
 import struct
+from typing import TYPE_CHECKING
 
 from gt7telemetry.capture.crypto import MAGIC, encrypt
+
+if TYPE_CHECKING:
+    from gt7telemetry.capture.udp import CapturedPacket
 
 _FLOATS: dict[str, int] = {
     "pos_x": 0x04, "pos_y": 0x08, "pos_z": 0x0C,
@@ -62,3 +66,15 @@ def build_encrypted_packet(
     size: int = 344, iv1: int = 1, heartbeat: bytes = b"~", **fields: float | int | bool
 ) -> bytes:
     return encrypt(build_plain_packet(size, **fields), iv1=iv1, heartbeat=heartbeat)
+
+
+def captured(packet_id: int, t_recv: float, **fields: float | int | bool) -> "CapturedPacket":
+    """A CapturedPacket as Capture would yield it (encrypted raw + parsed frame)."""
+    from gt7telemetry.capture.packet import parse_packet
+    from gt7telemetry.capture.udp import CapturedPacket
+
+    fields.setdefault("car_id", 3345)
+    raw = build_encrypted_packet(packet_id=packet_id, iv1=packet_id + 1, **fields)
+    frame = parse_packet(build_plain_packet(packet_id=packet_id, **fields), t_recv)
+    assert frame is not None
+    return CapturedPacket(t_recv=t_recv, raw=raw, frame=frame)

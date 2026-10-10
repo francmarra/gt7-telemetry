@@ -7,6 +7,7 @@ about +y by the heading angle psi (forward world direction = (sin psi, 0, cos ps
 """
 
 import math
+from pathlib import Path
 
 import numpy as np
 import pandas as pd
@@ -113,3 +114,29 @@ def session(laps: int, t0: float = 0.0, first_lap: int = 1, **kw: float) -> pd.D
         t += frames / hz
         pid += frames
     return pd.concat(out, ignore_index=True)
+
+
+def write_session(
+    root: Path,
+    df: pd.DataFrame,
+    name: str = "2026-10-10_1200_car3345",
+    track: str = "spa",
+    compound: str | None = "RM",
+    started_at: str = "2026-10-10T12:00:00",
+) -> Path:
+    """Write a synthetic frame DataFrame as a recorded session directory."""
+    from gt7telemetry import PARSER_VERSION
+    from gt7telemetry.recorder.session import SessionMeta, write_meta
+
+    path = root / name
+    path.mkdir(parents=True)
+    df.to_parquet(path / "frames.parquet")
+    write_meta(
+        path,
+        SessionMeta(
+            car_id=int(df["car_id"].iloc[0]) if len(df) else None, track=track,
+            compound=compound, started_at=started_at, parser_version=PARSER_VERSION,
+            frames=len(df), incomplete=False,
+        ),
+    )  # fmt: skip
+    return path

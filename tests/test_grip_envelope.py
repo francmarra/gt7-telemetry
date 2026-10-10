@@ -87,3 +87,17 @@ def test_load_envelope_excludes_current_session_dir(tmp_path: Path) -> None:
     current = write_synth(tmp_path, "a", 40.0, 3345, "spa")
     env = load_envelope([tmp_path], 3345, "spa", current=analysed(40.0), current_dir=current)
     assert env.sessions == 1 and env.provisional
+
+
+def test_tiny_or_missing_sectors_never_divide_by_zero() -> None:
+    import warnings
+
+    th = np.linspace(-np.pi, np.pi, 3600, endpoint=False)
+    r = np.where(np.abs(th) < 0.5, 0.0, 1.0)  # forward sector has only zero-g points
+    env = build_envelope(r * np.cos(th), r * np.sin(th), sessions=1)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        f = env.limit_fraction(np.array([0.5, 0.0]), np.array([0.0, 1.0]))
+        empty = build_envelope(np.array([]), np.array([]), sessions=1)
+        g = empty.limit_fraction(np.array([0.5]), np.array([0.0]))
+    assert np.isfinite(f).all() and np.isnan(g).all()

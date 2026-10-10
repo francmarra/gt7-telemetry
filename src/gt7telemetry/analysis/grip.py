@@ -26,6 +26,7 @@ CALIBRATION_MAX_LAT_G = 0.3
 ENVELOPE_SECTORS = 36
 ENVELOPE_QUANTILE = 0.95
 MIN_SECTOR_POINTS = 20
+MIN_SECTOR_RADIUS_G = 0.05  # smaller radii are noise, not a grip limit
 
 _VEL = ["vel_x", "vel_y", "vel_z"]
 _QUAT = ["rot_qx", "rot_qy", "rot_qz", "rot_qw"]
@@ -124,7 +125,11 @@ class Envelope:
         finite = np.isfinite(a_long_g) & np.isfinite(a_lat_g)
         out = np.full(a_long_g.shape, np.nan)
         sector = self._sector(a_long_g[finite], a_lat_g[finite])
-        out[finite] = np.hypot(a_long_g[finite], a_lat_g[finite]) / self.radii_g[sector]
+        radius = self.radii_g[sector]
+        known = np.isfinite(radius) & (radius > 0)
+        ratio = np.full(radius.shape, np.nan)
+        ratio[known] = np.hypot(a_long_g[finite], a_lat_g[finite])[known] / radius[known]
+        out[finite] = ratio
         return out
 
 
@@ -146,7 +151,9 @@ def build_envelope(
     for s in range(n_sectors):
         values = mag[sector == s]
         if len(values) >= MIN_SECTOR_POINTS:
-            radii[s] = np.quantile(values, q)
+            radius = float(np.quantile(values, q))
+            if radius >= MIN_SECTOR_RADIUS_G:
+                radii[s] = radius
     known = np.flatnonzero(np.isfinite(radii))
     if 0 < len(known) < n_sectors:
         idx = np.arange(n_sectors)

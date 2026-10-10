@@ -15,20 +15,26 @@ from gt7telemetry.capture.frame import FRAME_COLUMNS, TelemetryFrame
 from gt7telemetry.capture.packet import parse_packet
 from gt7telemetry.recorder.raw import iter_raw
 from gt7telemetry.recorder.session import META_FILE, read_meta, write_meta
-from gt7telemetry.recorder.writer import FRAME_SCHEMA, FRAMES_FILE, PARTS_DIR, RAW_FILE
+from gt7telemetry.recorder.writer import (
+    FRAME_SCHEMA,
+    FRAMES_FILE,
+    PARTS_DIR,
+    RAW_FILE,
+    dedupe,
+    read_parts,
+    write_table_atomic,
+)
 
 
 def load_frames(session_dir: Path) -> pd.DataFrame:
     """All frames of a session; after a crash, the chunks written so far."""
     path = session_dir / FRAMES_FILE
     if path.exists():
-        table = pq.read_table(path, schema=FRAME_SCHEMA)
+        table = dedupe(pq.read_table(path, schema=FRAME_SCHEMA))
     else:
-        parts = sorted((session_dir / PARTS_DIR).glob("*.parquet"))
-        tables = [pq.read_table(p, schema=FRAME_SCHEMA) for p in parts]
-        table = pa.concat_tables(tables) if tables else FRAME_SCHEMA.empty_table()
+        table = read_parts(session_dir / PARTS_DIR)
     df: pd.DataFrame = table.to_pandas()
-    return df[list(FRAME_COLUMNS)].sort_values("packet_id", ignore_index=True)
+    return df[list(FRAME_COLUMNS)]
 
 
 def iter_frames(session_dir: Path) -> Iterator[TelemetryFrame]:
@@ -62,7 +68,7 @@ def reparse_session(session_dir: Path) -> int:
     if not (session_dir / RAW_FILE).exists():
         raise FileNotFoundError(session_dir / RAW_FILE)
     rows = [asdict(f) for f in iter_raw_frames(session_dir)]
-    pq.write_table(pa.Table.from_pylist(rows, schema=FRAME_SCHEMA), session_dir / FRAMES_FILE)
+    write_table_atomic(pa.Table.from_pylist(rows, schema=FRAME_SCHEMA), session_dir / FRAMES_FILE)
     meta = read_meta(session_dir)
     meta.parser_version = PARSER_VERSION
     meta.frames = len(rows)

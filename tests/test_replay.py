@@ -73,3 +73,22 @@ def test_list_sessions_newest_first(tmp_path: Path) -> None:
     old = write_session(tmp_path, 1, t0=T0)
     new = write_session(tmp_path, 1, t0=T0 + 3600)
     assert list_sessions(tmp_path, tmp_path / "missing") == [new, old]
+
+
+def test_corrupt_part_is_skipped_and_close_still_merges(tmp_path: Path) -> None:
+    w = SessionWriter(tmp_path, track="spa", compound="RM")
+    for i in range(int(25 * 60)):
+        w.add(captured(i, T0 + i / 60, lap=1))
+    assert w.path is not None
+    (w.path / "frames.parts" / "part-00099.parquet").write_bytes(b"PAR1 truncated garbage")
+    assert len(load_frames(w.path)) == 1200  # crash view: corrupt part ignored
+    path = w.close(CaptureStats(decoded=1500))
+    assert path is not None and len(load_frames(path)) == 1500
+
+
+def test_duplicate_frames_across_parts_are_dropped(tmp_path: Path) -> None:
+    path = write_session(tmp_path, 25, close=False)
+    parts = sorted((path / "frames.parts").glob("*.parquet"))
+    (path / "frames.parts" / "part-00003.parquet").write_bytes(parts[0].read_bytes())
+    df = load_frames(path)
+    assert len(df) == 1200 and df.packet_id.is_unique

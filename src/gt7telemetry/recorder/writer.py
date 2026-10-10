@@ -1,5 +1,6 @@
 """Write a session in ~10 s chunks so a crash never loses more than the last chunk."""
 
+import os
 import shutil
 from dataclasses import asdict
 from datetime import datetime
@@ -36,6 +37,30 @@ FRAME_SCHEMA = pa.schema(
         for name, f in TelemetryFrame.__dataclass_fields__.items()
     ]
 )
+
+
+def write_table_atomic(table: pa.Table, path: Path) -> None:
+    """Write to a temporary file and rename it, so an interrupt never leaves a truncated file."""
+    tmp = path.with_name(path.name + ".tmp")
+    pq.write_table(table, tmp)
+    os.replace(tmp, path)
+
+
+def read_parts(parts_dir: Path) -> pa.Table:
+    """All readable chunks, sorted by packet_id with duplicates dropped; unreadable ones skipped."""
+    tables = []
+    for part in sorted(parts_dir.glob("*.parquet")):
+        try:
+            tables.append(pq.read_table(part, schema=FRAME_SCHEMA))
+        except (OSError, pa.ArrowException):
+            continue  # half-written by a crash: the frames it held are lost, the rest is kept
+    return dedupe(pa.concat_tables(tables) if tables else FRAME_SCHEMA.empty_table())
+
+
+def dedupe(table: pa.Table) -> pa.Table:
+    df = table.to_pandas()
+    df = df.drop_duplicates("packet_id").sort_values("packet_id", ignore_index=True)
+    return pa.Table.from_pandas(df[list(FRAME_COLUMNS)], schema=FRAME_SCHEMA, preserve_index=False)
 
 
 class SessionWriter:
@@ -101,12 +126,11 @@ class SessionWriter:
     def _flush(self) -> None:
         assert self.path is not None and self._meta is not None
         if self._buffer:
+            frames, self._buffer = self._buffer, []
             self._parts += 1
-            rows = [asdict(f) for f in self._buffer]
-            table = pa.Table.from_pylist(rows, schema=FRAME_SCHEMA)
-            pq.write_table(table, self.path / PARTS_DIR / f"part-{self._parts:05d}.parquet")
-            self._frames += len(self._buffer)
-            self._buffer.clear()
+            table = pa.Table.from_pylist([asdict(f) for f in frames], schema=FRAME_SCHEMA)
+            write_table_atomic(table, self.path / PARTS_DIR / f"part-{self._parts:05d}.parquet")
+            self._frames += len(frames)
         if self._raw is not None:
             self._raw.flush()
         self._meta.frames = self._frames
@@ -121,11 +145,10 @@ class SessionWriter:
         if self._raw is not None:
             self._raw.close()
             self._raw = None
-        parts = sorted((self.path / PARTS_DIR).glob("*.parquet"))
-        tables = [pq.read_table(p, schema=FRAME_SCHEMA) for p in parts]
-        merged = pa.concat_tables(tables) if tables else FRAME_SCHEMA.empty_table()
-        pq.write_table(merged.select(list(FRAME_COLUMNS)), self.path / FRAMES_FILE)
+        merged = read_parts(self.path / PARTS_DIR)
+        write_table_atomic(merged, self.path / FRAMES_FILE)
         shutil.rmtree(self.path / PARTS_DIR)
+        self._meta.frames = merged.num_rows
         self._meta.loss_pct = stats.loss_pct
         self._meta.incomplete = False
         write_meta(self.path, self._meta)

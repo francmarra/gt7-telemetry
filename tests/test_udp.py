@@ -67,3 +67,10 @@ def test_protocol_warning_when_most_packets_bad() -> None:
         _consume(cap, [], 1.0)
     warnings = [m for m in messages if "protocol may have changed" in m]
     assert len(warnings) == 1
+
+
+def test_sequencer_recovers_from_counter_reset() -> None:
+    s = CaptureStats()
+    seq = PacketSequencer(s)
+    assert [seq.accept(i) for i in (50_000, 50_001, 3, 4, 2)] == [True, True, True, True, False]
+    assert (s.lost, s.out_of_order) == (0, 1)

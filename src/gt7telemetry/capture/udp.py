@@ -15,6 +15,7 @@ SEND_PORT = 33739
 BIND_PORT = 33740
 WARN_MIN_PACKETS = 300
 WARN_BAD_RATIO = 0.5
+COUNTER_RESET_JUMP = 600  # a backward jump this large means GT7 restarted its counter
 
 
 @dataclass(frozen=True, slots=True)
@@ -43,7 +44,7 @@ class CaptureStats:
 
 
 class PacketSequencer:
-    """Drops out-of-order packets and counts the ones lost in gaps."""
+    """Drops out-of-order packets, counts the ones lost in gaps and follows counter resets."""
 
     def __init__(self, stats: CaptureStats) -> None:
         self._stats = stats
@@ -51,6 +52,9 @@ class PacketSequencer:
 
     def accept(self, packet_id: int) -> bool:
         if self._last is not None:
+            if packet_id <= self._last - COUNTER_RESET_JUMP:
+                self._last = packet_id  # GT7 relaunched: start counting again
+                return True
             if packet_id <= self._last:
                 self._stats.out_of_order += 1
                 return False

@@ -8,6 +8,8 @@ import pandas as pd
 LAP_TIME_TOLERANCE_MS = 100.0
 SUSPECT_LENGTH_RATIO = 0.02
 LAST_LAP_SAMPLE_FRAMES = 30
+NOMINAL_PERIOD_S = 1 / 60
+COUNTER_RESET_JUMP = 600
 CORNER_CURVATURE = 0.005  # 1/m, i.e. radius below 200 m
 CORNER_SMOOTH_M = 20
 CORNER_MIN_LENGTH_M = 15.0
@@ -21,13 +23,38 @@ def add_lap_ids(frames: pd.DataFrame) -> pd.DataFrame:
     return out
 
 
+def packet_clock(frames: pd.DataFrame) -> np.ndarray:
+    """De-jittered time: receive times fitted against the packet counter.
+
+    Wi-Fi delivers packets in bursts, so t_recv differences are noisy; GT7 sends at a steady
+    rate, so time is linear in packet_id within each run of the counter (it resets when the
+    game restarts).
+    """
+    pid = frames["packet_id"].to_numpy(dtype=float)
+    t = frames["t_recv"].to_numpy(dtype=float)
+    out = np.empty(len(pid))
+    jumps = np.diff(pid)
+    breaks = np.flatnonzero((jumps <= 0) | (jumps > COUNTER_RESET_JUMP)) + 1
+    for seg in np.split(np.arange(len(pid)), breaks):
+        if len(seg) == 0:
+            continue
+        span = pid[seg[-1]] - pid[seg[0]]
+        period = (t[seg[-1]] - t[seg[0]]) / span if span > 0 else NOMINAL_PERIOD_S
+        if not 0.5 * NOMINAL_PERIOD_S < period < 2 * NOMINAL_PERIOD_S:
+            period = NOMINAL_PERIOD_S
+        offset = float(np.median(t[seg] - period * pid[seg]))
+        out[seg] = offset + period * pid[seg]
+    return out
+
+
 def add_distance(frames: pd.DataFrame) -> pd.DataFrame:
-    """Add `distance_m` and `lap_time_s`, both measured from the start of each lap."""
+    """Add `t_s` (de-jittered time), and `distance_m` and `lap_time_s` from each lap start."""
     out = frames.copy()
+    out["t_s"] = packet_clock(out)
     step = (out["pos_x"].diff() ** 2 + out["pos_y"].diff() ** 2 + out["pos_z"].diff() ** 2).pow(0.5)
     step[out["lap_id"] != out["lap_id"].shift()] = 0.0
     out["distance_m"] = step.groupby(out["lap_id"]).cumsum()
-    out["lap_time_s"] = out["t_recv"] - out.groupby("lap_id")["t_recv"].transform("first")
+    out["lap_time_s"] = out["t_s"] - out.groupby("lap_id")["t_s"].transform("first")
     return out
 
 
@@ -37,7 +64,7 @@ def lap_table(frames: pd.DataFrame, pit_lap_ids: Collection[int] = ()) -> pd.Dat
     t = pd.DataFrame(
         {
             "lap": g["lap"].first(),
-            "t_start": g["t_recv"].first(),
+            "t_start": g["t_s"].first(),
             "length_m": g["distance_m"].max(),
             "max_speed_ms": g["speed_ms"].max(),
             "mean_brake": g["brake"].mean(),

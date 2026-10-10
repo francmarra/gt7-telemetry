@@ -50,14 +50,15 @@ def rotate_to_world(vec: np.ndarray, quat: np.ndarray) -> np.ndarray:
 
 
 def add_body_accel(frames: pd.DataFrame, smooth_frames: int = 9) -> pd.DataFrame:
-    """Add a_long_g / a_lat_g: smoothed acceleration in the car frame, in g, per lap."""
+    """Add a_long_g / a_lat_g: smoothed acceleration in the car frame, in g, per lap.
+    Needs `t_s` (de-jittered time, from add_distance)."""
     out = frames.copy()
     accel = np.zeros((len(out), 3))
     positions = np.arange(len(out))
     for _, idx in out.groupby("lap_id").indices.items():
         if len(idx) < 2:
             continue
-        t = out["t_recv"].to_numpy()[idx]
+        t = out["t_s"].to_numpy()[idx]
         vel = out[_VEL].to_numpy(dtype=float)[idx]
         raw = np.gradient(vel, t, axis=0)
         smooth = pd.DataFrame(raw).rolling(smooth_frames, center=True, min_periods=1).mean()

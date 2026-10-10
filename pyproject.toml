@@ -1,0 +1,50 @@
+[project]
+name = "gt7telemetry"
+version = "0.1.0"
+description = "Tyre-focused telemetry recorder and analyser for Gran Turismo 7"
+readme = "README.md"
+license = "MIT"
+requires-python = ">=3.12"
+authors = [{ name = "francmarra" }]
+dependencies = [
+    "pycryptodome",
+    "pyarrow",
+    "pandas",
+    "numpy",
+    "duckdb",
+    "streamlit",
+    "plotly",
+]
+
+[project.scripts]
+gt7 = "gt7telemetry.cli:main"
+
+[dependency-groups]
+dev = ["pytest", "ruff", "mypy", "pandas-stubs"]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/gt7telemetry"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+extend-exclude = ["docs"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "SIM"]
+
+[tool.mypy]
+strict = true
+python_version = "3.12"
+
+[[tool.mypy.overrides]]
+module = ["duckdb.*", "plotly.*", "Crypto.*", "pyarrow.*", "streamlit.*"]
+ignore_missing_imports = true
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]

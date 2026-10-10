@@ -1,0 +1,75 @@
+import json
+from pathlib import Path
+
+import pytest
+
+from gt7telemetry import PARSER_VERSION
+from gt7telemetry.capture.frame import FRAME_COLUMNS
+from gt7telemetry.capture.udp import CaptureStats
+from gt7telemetry.recorder.session import read_meta
+from gt7telemetry.recorder.writer import SessionWriter
+from gt7telemetry.replay.reader import (
+    iter_frames,
+    iter_raw_frames,
+    list_sessions,
+    load_frames,
+    reparse_session,
+)
+from tests.helpers.packets import captured
+
+T0 = 1_791_000_000.0
+
+
+def write_session(root: Path, seconds: float, close: bool = True, t0: float = T0) -> Path:
+    w = SessionWriter(root, track="spa", compound="RM")
+    for i in range(int(seconds * 60)):
+        w.add(captured(i, t0 + i / 60, lap=1, speed_ms=float(i % 50)))
+    if close:
+        w.close(CaptureStats(decoded=int(seconds * 60)))
+    assert w.path is not None
+    return w.path
+
+
+def test_load_frames_after_crash_reads_parts(tmp_path: Path) -> None:
+    path = write_session(tmp_path, 25, close=False)
+    df = load_frames(path)
+    assert len(df) == 1200
+    assert tuple(df.columns) == FRAME_COLUMNS
+    assert df.packet_id.is_monotonic_increasing
+    assert read_meta(path).incomplete is True
+
+
+def test_iter_frames_matches_written(tmp_path: Path) -> None:
+    path = write_session(tmp_path, 2)
+    frames = list(iter_frames(path))
+    assert len(frames) == 120
+    assert frames[7].packet_id == 7 and frames[7].speed_ms == 7.0 and frames[7].car_id == 3345
+
+
+def test_iter_raw_frames_decrypts(tmp_path: Path) -> None:
+    path = write_session(tmp_path, 1)
+    assert [f.packet_id for f in iter_raw_frames(path)] == list(range(60))
+
+
+def test_reparse_from_raw(tmp_path: Path) -> None:
+    path = write_session(tmp_path, 2)
+    meta = json.loads((path / "meta.json").read_text())
+    meta["parser_version"] = 0
+    (path / "meta.json").write_text(json.dumps(meta))
+    (path / "frames.parquet").unlink()
+    assert reparse_session(path) == 120
+    assert len(load_frames(path)) == 120
+    assert read_meta(path).parser_version == PARSER_VERSION
+
+
+def test_reparse_without_raw_fails(tmp_path: Path) -> None:
+    path = write_session(tmp_path, 1)
+    (path / "raw.bin").unlink()
+    with pytest.raises(FileNotFoundError):
+        reparse_session(path)
+
+
+def test_list_sessions_newest_first(tmp_path: Path) -> None:
+    old = write_session(tmp_path, 1, t0=T0)
+    new = write_session(tmp_path, 1, t0=T0 + 3600)
+    assert list_sessions(tmp_path, tmp_path / "missing") == [new, old]

@@ -1,0 +1,146 @@
+# GT7 Tyre Telemetry
+
+[![CI](https://github.com/francmarra/gt7-telemetry/actions/workflows/ci.yml/badge.svg)](https://github.com/francmarra/gt7-telemetry/actions/workflows/ci.yml)
+
+**Tyre-focused telemetry for Gran Turismo 7.** It records the telemetry your PS5 streams and, after
+the session, shows where you reached the grip limit, where you went past it and where you left grip
+on the table, and links that to the time you gained or lost.
+
+It is meant to back up what you already hear from the tyres in the game, not to replace it.
+
+## Quick start (no PS5 needed)
+
+```bash
+git clone https://github.com/francmarra/gt7-telemetry.git
+cd gt7-telemetry
+uv sync
+uv run gt7 app
+```
+
+The app opens with the sample session in `sample_data/`, which I recorded myself.
+
+## Recording your own session
+
+1. On the PS5, find its IP address (*Settings → Network → View Connection Status*).
+2. Start GT7, then on a computer on the same network run:
+
+   ```bash
+   uv run gt7 record --ps5 192.168.1.50
+   ```
+
+   It asks for the track and the tyre compound (or pass `--track spa --tyres RM`). Drive, then
+   stop with **Ctrl+C**. The session is saved under `sessions/`.
+3. Run `uv run gt7 app` and pick the session in the sidebar.
+
+`uv run gt7 replay <session>` prints a summary of a session. `--reparse` rebuilds its frames from
+the raw packets after a parser update.
+
+## What it shows
+
+| Page | What you get |
+|---|---|
+| **Lap** | Time delta to the reference lap by distance, and lined up underneath it: slip ratio per wheel (lock-ups and wheelspin marked), % of the grip limit used, understeer index and sideslip. |
+| **Corners** | One row per corner: time lost against the reference, peak % of the limit, lock-ups, wheelspin, peak understeer. Selecting a corner zooms the Lap page to it. |
+| **Map** | The track coloured by % of the limit, a tyre temperature or a wheel's slip, plus the lap's g-g diagram over the grip envelope. |
+| **Stints** | Lap time and tyre temperature trends per stint, % of the distance spent inside the compound's temperature window, and an editor to fix stints and compounds. |
+
+## What can and cannot be measured
+
+GT7's telemetry packet has, for each wheel, the tyre surface temperature, the wheel's rotation
+speed, the tyre radius and the suspension height. It has **no tyre wear, no tyre pressure and no
+tyre forces**, and no pit-lane flag or track name. So:
+
+- **Slip ratio is measured.** It compares each wheel's speed (rotation × radius) with the car's
+  speed, so lock-ups and wheelspin come straight from the data.
+- **The grip limit is estimated.** The tool computes your accelerations in the car's frame and
+  builds a g-g envelope from your own valid laps with the same car at the same track. "% of the
+  limit" is relative to that envelope, not to the tyre's physical limit. With a single session
+  the envelope is marked *provisional*. It improves as you record more sessions.
+- **The understeer index is relative.** It compares the car's yaw rate with what the steering
+  input should give, calibrated on your own low-grip-demand corners. GT7 does not send the
+  wheelbase or the steering ratio.
+- **Temperature windows are approximate.** They are community values, not official data. Copy
+  `src/gt7telemetry/default_tyres.toml` to `./tyres.toml` and edit it.
+- **Wear can only be inferred**, from how lap time and temperatures evolve over a stint.
+- **Pit stops are inferred** from a refuel or a sudden drop of all four tyre temperatures. You
+  can correct them in the Stints page.
+
+## Architecture
+
+```
+PS5 ──UDP 33740──▶ capture ──▶ recorder ──▶ sessions/*/frames.parquet
+      ◀─heartbeat 33739─┘                            │
+                              analysis: laps / tyres / grip (DuckDB/pandas)
+                                                     │
+                                                app (Streamlit)
+       replay (reads recorded sessions) ──▶ same frame interface as capture
+```
+
+| Module | Responsibility |
+|---|---|
+| `capture` | Heartbeat to the PS5, UDP receive, Salsa20 decryption, packet parsing, sequencing. |
+| `recorder` | Writes the session in 10-second chunks (`frames.parquet`, `meta.json`, optional `raw.bin`). |
+| `replay` | Reads sessions back, recovers crashed recordings, re-parses `raw.bin`. |
+| `analysis` | Pure functions on DataFrames: laps, slip and stints, grip and envelope. |
+| `app` | Streamlit UI on top of `analysis`. |
+| `cli` | `gt7 record`, `gt7 replay`, `gt7 app`. |
+
+## How the protocol works
+
+The client sends a one-byte heartbeat (`A`, `B` or `~`) to port 33739 on the PS5, about every
+10 seconds. The PS5 answers with about 60 packets per second to port 33740. Each packet is
+encrypted with Salsa20:
+
+- key: the first 32 bytes of `Simulator Interface Packet GT7 ver 0.0`;
+- nonce: built from a 4-byte IV stored at offset `0x40` of the packet. IV1 is that value, IV2 is
+  IV1 XOR a constant that depends on the heartbeat (`A` `0xDEADBEAF`, `B` `0xDEADBEEF`, `~`
+  `0x55FABB4F`), and the nonce is IV2 followed by IV1, both little-endian;
+- after decryption the packet starts with the magic `G7S0` (`0x47375330`).
+
+This tool always uses heartbeat `~`, which gives the largest packet, the 344-byte one that
+includes the steering angle.
+
+The parser in this repository is my own code, but the protocol itself was reverse-engineered by
+the community. Thanks to:
+
+- **Nenkai**: [PDTools](https://github.com/Nenkai/PDTools) (`SimulatorInterface`), the reference
+  for packet layout, flags and the per-heartbeat keys;
+- **Bornhall**: [gt7telemetry](https://github.com/Bornhall/gt7telemetry), the original Python
+  decoder;
+- **snipem**: [gt7dashboard](https://github.com/snipem/gt7dashboard), a dashboard and its packet
+  handling.
+
+## Design decisions
+
+- **Parquet files instead of a database.** One user, one session at a time: a folder per session
+  is simple, portable and fast to query with DuckDB.
+- **Distance instead of time.** Laps are resampled every metre, so two laps are compared at the
+  same point of the track, not at the same second.
+- **An envelope per car and track, built across sessions.** A single session underestimates the
+  limit. Pooling your valid laps gives a steadier reference.
+- **Raw packets kept.** `raw.bin` plus a `parser_version` in `meta.json` mean a session can be
+  re-parsed if the protocol or the parser changes.
+
+## Limitations
+
+- The protocol is unofficial and may change with GT7 updates. If most packets stop decrypting,
+  the recorder warns about it.
+- The track is typed in by hand. Automatic track recognition is not implemented.
+- Setup analysis is out of scope (most of my races are BoP with fixed setups).
+
+## Roadmap
+
+- **Phase 2:** live view, with frames forwarded from `capture` over a WebSocket to a light page.
+- **Phase 3 (optional):** an LLM coach working on the computed metrics, evaluated against
+  annotated laps.
+
+## Development
+
+```bash
+uv sync
+uv run ruff check && uv run ruff format --check && uv run mypy src && uv run pytest
+```
+
+## License
+
+[MIT](LICENSE)

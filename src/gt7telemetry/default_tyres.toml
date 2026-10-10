@@ -1,0 +1,20 @@
+# Tyre configuration for gt7telemetry.
+# Temperature windows are APPROXIMATE community values, not official Polyphony data:
+# copy this file to ./tyres.toml and edit it to match your own experience.
+
+[slip]
+lockup = -0.15     # slip ratio below this = wheel locking under braking
+wheelspin = 0.15   # slip ratio above this = wheel spinning under power
+
+[windows]  # surface temperature in °C: [low, high]
+CH = [40, 70]
+CM = [40, 70]
+CS = [40, 70]
+SH = [50, 80]
+SM = [50, 80]
+SS = [50, 80]
+RH = [70, 100]
+RM = [65, 95]
+RS = [60, 90]
+IM = [40, 70]
+W = [30, 60]

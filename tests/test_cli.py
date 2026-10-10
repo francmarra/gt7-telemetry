@@ -62,3 +62,12 @@ def test_replay_reparse(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> N
     session = next(tmp_path.iterdir())
     assert main(["replay", str(session), "--reparse"]) == 0
     assert "re-parsed 120 frames" in capsys.readouterr().out
+
+
+def test_app_launches_streamlit(monkeypatch: pytest.MonkeyPatch) -> None:
+    calls: list[list[str]] = []
+    monkeypatch.setattr("subprocess.call", lambda cmd: calls.append(cmd) or 0)
+    assert main(["app"]) == 0
+    (cmd,) = calls
+    assert cmd[1:4] == ["-m", "streamlit", "run"]
+    assert Path(cmd[4]).name == "main.py" and Path(cmd[4]).exists()

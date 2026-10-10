@@ -8,13 +8,16 @@ import streamlit as st
 
 from gt7telemetry.analysis.pipeline import SessionAnalysis, analyse_session, reference_candidates
 from gt7telemetry.app.charts import lap_label
-from gt7telemetry.app.views import corners, lap
+from gt7telemetry.app.views import corners, lap, stints
+from gt7telemetry.app.views import map as map_view
 from gt7telemetry.config import load_tyre_config
 from gt7telemetry.replay.reader import list_sessions
 
 PAGES: dict[str, Callable[[SessionAnalysis, int, list[int]], None]] = {
     "Lap": lap.render,
     "Corners": corners.render,
+    "Map": map_view.render,
+    "Stints": stints.render,
 }
 
 

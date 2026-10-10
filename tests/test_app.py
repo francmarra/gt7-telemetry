@@ -16,7 +16,7 @@ def run_app(root: Path, monkeypatch: pytest.MonkeyPatch) -> AppTest:
     return at
 
 
-@pytest.mark.parametrize("page", ["Lap", "Corners"])
+@pytest.mark.parametrize("page", ["Lap", "Corners", "Map", "Stints"])
 def test_pages_render(sessions_root: Path, monkeypatch: pytest.MonkeyPatch, page: str) -> None:
     at = run_app(sessions_root, monkeypatch)
     at.sidebar.radio(key="page").set_value(page).run()
@@ -52,6 +52,19 @@ def test_missing_steering_still_renders(tmp_path: Path, monkeypatch: pytest.Monk
     df["steering"] = float("nan")
     write_session(tmp_path, df)
     at = run_app(tmp_path, monkeypatch)
-    for page in ("Lap", "Corners"):
+    for page in ("Lap", "Corners", "Map", "Stints"):
         at.sidebar.radio(key="page").set_value(page).run()
         assert not at.exception, at.exception
+
+
+def test_save_stints_writes_manual_origin(sessions_root: Path) -> None:
+    import pandas as pd
+
+    from gt7telemetry.app.views.stints import save_stints
+    from gt7telemetry.recorder.session import Stint, read_meta
+
+    path = next(sessions_root.iterdir())
+    edited = pd.DataFrame({"first_lap_id": [0, 2], "last_lap_id": [1, 3], "compound": ["RM", "rs"]})
+    saved = save_stints(path, edited)
+    assert saved == [Stint(0, 1, "RM", "manual"), Stint(2, 3, "RS", "manual")]
+    assert read_meta(path).stints == saved

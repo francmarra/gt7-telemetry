@@ -2,6 +2,8 @@
 
 import argparse
 import re
+import subprocess
+import sys
 import threading
 import time
 from pathlib import Path
@@ -83,6 +85,11 @@ def _replay(args: argparse.Namespace) -> int:
     return 0
 
 
+def _app() -> int:
+    script = Path(__file__).resolve().parent / "app" / "main.py"
+    return subprocess.call([sys.executable, "-m", "streamlit", "run", str(script)])
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="gt7", description="GT7 tyre-focused telemetry")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -101,6 +108,8 @@ def build_parser() -> argparse.ArgumentParser:
     rep = sub.add_parser("replay", help="summarise (and optionally re-parse) a session")
     rep.add_argument("session")
     rep.add_argument("--reparse", action="store_true", help="rebuild frames from raw.bin")
+
+    sub.add_parser("app", help="open the analysis app (Streamlit)")
     return parser
 
 
@@ -109,4 +118,6 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     if args.command == "record":
         return _record(args, parser)
+    if args.command == "app":
+        return _app()
     return _replay(args)

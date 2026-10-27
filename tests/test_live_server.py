@@ -54,7 +54,12 @@ def wait_for(cond: object, seconds: float = 2.0) -> None:
 def test_index_serves_dashboard(server: LiveServer) -> None:
     with urllib.request.urlopen(server.url) as r:
         assert r.status == 200
-        assert "<canvas" in r.read().decode()
+        html = r.read().decode()
+    for element in ('id="leds"', 'id="tyres"', 'id="trace"', 'id="gg"'):
+        assert element in html
+    for asset in ("dashboard.js", "dashboard.css"):
+        with urllib.request.urlopen(server.url + "static/" + asset) as r:
+            assert r.status == 200
 
 
 def test_ws_receives_published_snapshot(server: LiveServer) -> None:

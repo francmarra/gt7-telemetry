@@ -1,8 +1,59 @@
 <!doctype html>
 <html lang="en">
-<head><meta charset="utf-8"><title>GT7 Live</title></head>
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>GT7 Live</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="/static/dashboard.css">
+</head>
 <body>
-<canvas id="gg"></canvas>
-<script src="/static/dashboard.js"></script>
+  <main id="panel" class="inactive">
+    <div id="leds" class="leds" aria-label="shift lights"></div>
+
+    <section class="top">
+      <div id="tyres" class="tyres" aria-label="tyres">
+        <div class="tyre" data-w="fl"><span class="name">FL</span><span class="temp">—</span><span class="slip"></span></div>
+        <div class="tyre" data-w="fr"><span class="name">FR</span><span class="temp">—</span><span class="slip"></span></div>
+        <div class="tyre" data-w="rl"><span class="name">RL</span><span class="temp">—</span><span class="slip"></span></div>
+        <div class="tyre" data-w="rr"><span class="name">RR</span><span class="temp">—</span><span class="slip"></span></div>
+      </div>
+
+      <div class="drive">
+        <div id="gear" class="gear">N</div>
+        <div><span id="speed">0</span> <small>km/h</small></div>
+        <div><span id="rpm">0</span> <small>rpm</small></div>
+      </div>
+
+      <div class="times">
+        <div id="delta" class="delta">—</div>
+        <dl>
+          <dt>CURRENT</dt><dd id="current">—</dd>
+          <dt>LAST</dt><dd id="last">—</dd>
+          <dt>BEST</dt><dd id="best">—</dd>
+          <dt>LAP</dt><dd id="lap">—</dd>
+        </dl>
+      </div>
+    </section>
+
+    <section class="bottom">
+      <div class="box trace-box">
+        <div class="label">throttle / brake · last 15 s</div>
+        <canvas id="trace"></canvas>
+      </div>
+      <div class="box gg-box">
+        <div class="label">g-g <span id="pct"></span> <span id="prov"></span></div>
+        <canvas id="gg"></canvas>
+      </div>
+    </section>
+
+    <footer>
+      <span id="hint"></span>
+      <span id="status">connecting…</span>
+      <span id="loss"></span>
+      <span id="source"></span>
+    </footer>
+  </main>
+  <script src="/static/dashboard.js"></script>
 </body>
 </html>

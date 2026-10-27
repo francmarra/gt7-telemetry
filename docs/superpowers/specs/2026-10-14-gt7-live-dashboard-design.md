@@ -1,8 +1,27 @@
 # GT7 Telemetry — Painel ao vivo (Fase 2) — Design
 
 **Data:** 2026-10-14
-**Estado:** aprovado em conversa; aguarda revisão da spec escrita
+**Estado:** aprovado (revisto a 2026-10-27 — ver "Decisões da revisão")
 **Depende de:** fase 1 (`docs/superpowers/specs/2026-10-10-gt7-telemetry-design.md`), branch `feat/phase1`
+
+## Decisões da revisão (2026-10-27) — prevalecem sobre o resto do texto
+
+1. **LEDs:** o parser passa a ler `rpm_alert_min`/`rpm_alert_max` do pacote (uint16 em 0x88/0x8A) e
+   o `TelemetryFrame` ganha esses 2 campos (o esquema Parquet ganha 2 colunas; sessões antigas lêem-se
+   com 0; `PARSER_VERSION` → 2). LEDs entre `rpm_alert_min` e `rpm_alert_max`; se vierem a 0, usa-se a
+   regra antiga (maior RPM vista, mín. 6 000, LEDs a partir de 70 %).
+2. **Simulador simplificado:** sem pista nem pontos de controlo — conduz-se num plano livre e **cada
+   2 km percorridos fecham uma volta** (cortar caminho é impossível por construção, e o painel não tem
+   mapa para guiar o condutor). Térmica dos pneus com uma constante de aquecimento e outra de
+   arrefecimento.
+3. **Texto da interface em inglês** (painel, CLI e etiqueta "🔴 LIVE"), como o resto do código e a app da
+   fase 1.
+4. **Testes do servidor** com o uvicorn real numa porta livre e o cliente `websockets` (já instalado);
+   o `TestClient` do Starlette precisa do `httpx`, que não está instalado. Declarar `starlette`,
+   `uvicorn` e `websockets` no `pyproject.toml`.
+5. **"À espera da PS5"** é decidido no browser (nenhum snapshot há > 2 s), sem relógio no servidor.
+6. **Envelope** carregado no primeiro frame (o `car_id` só se sabe aí); `load_envelope` aceita
+   `current=None`.
 
 ## Objetivo
 

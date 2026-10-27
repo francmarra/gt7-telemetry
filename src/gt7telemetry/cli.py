@@ -81,7 +81,11 @@ def _record(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
     if capture is None:
         return 1
     writer = SessionWriter(
-        Path(args.sessions_dir), track=track, compound=compound, keep_raw=not args.no_raw
+        Path(args.sessions_dir),
+        track=track,
+        compound=compound,
+        bop=args.bop,
+        keep_raw=not args.no_raw,
     )
     timer = threading.Timer(args.duration, capture.close) if args.duration else None
     if timer is not None:
@@ -140,6 +144,7 @@ def _live(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
             Path(args.sessions_dir),
             track=track,
             compound=compound,
+            bop=args.bop,
             keep_raw=not args.no_raw,
             chunk_seconds=LIVE_CHUNK_SECONDS,
         )
@@ -217,6 +222,7 @@ def _app() -> int:
 def _add_session_args(p: argparse.ArgumentParser) -> None:
     p.add_argument("--track", help="track name (asked if omitted)")
     p.add_argument("--tyres", help="tyre compound, e.g. RM (asked if omitted)")
+    p.add_argument("--bop", type=str.upper, choices=["H", "M", "L"], help="BoP version (H/M/L)")
     p.add_argument("--sessions-dir", default="sessions")
     p.add_argument("--no-raw", action="store_true", help="do not keep raw.bin")
     p.add_argument("--duration", type=float, help="stop after this many seconds")

@@ -70,6 +70,7 @@ class SessionWriter:
         *,
         track: str,
         compound: str | None,
+        bop: str | None = None,
         heartbeat: bytes = b"~",
         keep_raw: bool = True,
         chunk_seconds: float = 10.0,
@@ -81,6 +82,7 @@ class SessionWriter:
         self._meta: SessionMeta | None = None
         self._track = track
         self._compound = compound
+        self._bop = bop
         self._heartbeat = heartbeat.decode("ascii")
         self._buffer: list[TelemetryFrame] = []
         self._chunk_start = 0.0
@@ -106,6 +108,7 @@ class SessionWriter:
             started_at=started.isoformat(timespec="seconds"),
             parser_version=PARSER_VERSION,
             heartbeat=self._heartbeat,
+            bop=self._bop,
         )
         if self._keep_raw:
             self._raw = (path / RAW_FILE).open("ab")

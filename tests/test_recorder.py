@@ -1,3 +1,4 @@
+import json
 from datetime import datetime
 from pathlib import Path
 
@@ -77,3 +78,19 @@ def test_writer_without_raw(tmp_path: Path) -> None:
 def test_writer_with_no_packets_creates_nothing(tmp_path: Path) -> None:
     assert SessionWriter(tmp_path, track="spa", compound=None).close(CaptureStats()) is None
     assert list(tmp_path.iterdir()) == []
+
+
+def test_writer_stores_bop(tmp_path: Path) -> None:
+    w = SessionWriter(tmp_path, track="spa", compound="RS", bop="M")
+    feed(w, 1)
+    path = w.close(CaptureStats())
+    assert path is not None and read_meta(path).bop == "M"
+
+
+def test_old_meta_without_bop_reads_none(tmp_path: Path) -> None:
+    meta = SessionMeta(car_id=1, track="spa", compound="RM", started_at="x", parser_version=1)
+    write_meta(tmp_path, meta)
+    data = json.loads((tmp_path / "meta.json").read_text(encoding="utf-8"))
+    data.pop("bop", None)
+    (tmp_path / "meta.json").write_text(json.dumps(data), encoding="utf-8")
+    assert read_meta(tmp_path).bop is None

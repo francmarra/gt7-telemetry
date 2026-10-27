@@ -165,3 +165,13 @@ def test_live_port_in_use(
     fake_server.fail = True
     assert main(["live", "--keyboard", "--no-browser", "--port", "8765"]) == 1
     assert "port 8765 is in use" in capsys.readouterr().err
+
+
+def test_record_bop_flag(tmp_path: Path) -> None:
+    assert _record(tmp_path, "--track", "spa", "--tyres", "RM", "--bop", "m") == 0
+    assert read_meta(next(tmp_path.iterdir())).bop == "M"
+
+
+def test_bop_flag_rejects_other_values(tmp_path: Path) -> None:
+    with pytest.raises(SystemExit):
+        main(["record", "--ps5", "1.2.3.4", "--track", "spa", "--tyres", "RM", "--bop", "X"])

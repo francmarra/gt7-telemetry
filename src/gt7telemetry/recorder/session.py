@@ -31,6 +31,7 @@ class SessionMeta:
     loss_pct: float = 0.0
     incomplete: bool = True
     stints: list[Stint] = field(default_factory=list)
+    bop: str | None = None  # BoP version H/M/L, as given with --bop
 
 
 def session_dir_name(started: datetime, car_id: int | None) -> str:

@@ -7,6 +7,7 @@ by psi + pi, which points the body's -z along the heading (sin psi, 0, cos psi).
 """
 
 import math
+from collections.abc import Callable
 from pathlib import Path
 
 import numpy as np
@@ -161,3 +162,73 @@ def to_frames(df: pd.DataFrame) -> list[TelemetryFrame]:
                 values[name] = float(value)
         out.append(TelemetryFrame(**values))
     return out
+
+
+def accel_run(
+    force: Callable[[np.ndarray], np.ndarray],
+    ratios: dict[int, float],
+    shift_rpm: float,
+    rev_limit: float = 8000.0,
+    c2: float = 0.0004,
+    c0: float = 0.1,
+    climb: float = 0.0,
+    climb_gear: int | None = None,
+    repeats: int = 8,
+    hz: int = 60,
+    car_id: int = 3345,
+) -> pd.DataFrame:
+    """Straight full-throttle runs from 5 m/s through every gear (one lap per run).
+
+    Engine model: a = k_g * force(rpm) - c2 * v² - c0 - G * climb, rpm = k_g * v, shifting at
+    shift_rpm with 0.2 s off throttle; the road climbs (sin = climb) only in climb_gear if
+    given. The car points along world +z (GT7 body -z forward).
+    """
+    g_ms2 = 9.80665
+    gears = sorted(ratios)
+    rows: list[tuple[int, float, int, float, float, float]] = []  # lap, v, gear, rpm, thr, sin
+    for lap in range(1, repeats + 1):
+        v, gi, off = 5.0, 0, 0.0
+        gear_frames = 0
+        while True:
+            k = ratios[gears[gi]]
+            rpm = k * v
+            stalled = gear_frames > 20 * hz  # the engine cannot reach shift_rpm in this gear
+            if off <= 0 and (rpm >= shift_rpm or stalled):
+                gear_frames = 0
+                if gi == len(gears) - 1:
+                    break
+                gi, off = gi + 1, 0.2
+                continue
+            throttle = 0.0 if off > 0 else 1.0
+            drive = k * float(force(np.array([rpm]))[0]) if throttle else 0.0
+            sin = climb if climb_gear in (None, gears[gi]) else 0.0
+            rows.append((lap, v, gears[gi], rpm, throttle, sin))
+            v += (drive - c2 * v**2 - c0 - g_ms2 * sin) / hz
+            off -= 1 / hz
+            gear_frames += 1
+    lap_, v_, gear_, rpm_, thr_, sin_ = (np.array(c) for c in zip(*rows, strict=True))
+    n = len(rows)
+    base = stadium_lap().iloc[[0] * n].reset_index(drop=True)
+    i = np.arange(n)
+    flat = np.sqrt(1 - sin_**2)
+    base["packet_id"] = i
+    base["t_recv"] = i / hz
+    base["lap"] = lap_.astype(int)
+    base["last_lap_ms"] = -1
+    base["best_lap_ms"] = -1
+    base["speed_ms"] = v_
+    base["gear"] = gear_.astype(int)
+    base["rpm"] = rpm_
+    base["throttle"] = thr_
+    base["vel_x"], base["vel_y"], base["vel_z"] = 0.0, v_ * sin_, v_ * flat
+    base["pos_x"], base["pos_y"] = 0.0, 0.0
+    base["pos_z"] = np.cumsum(v_ * flat) / hz
+    base["rot_qx"], base["rot_qy"], base["rot_qz"], base["rot_qw"] = 0.0, 1.0, 0.0, 0.0
+    base["ang_vel_y"] = 0.0
+    base["steering"] = 0.0
+    base["car_id"] = car_id
+    base["rpm_alert_min"] = 0
+    base["rpm_alert_max"] = int(rev_limit)
+    for w in ("fl", "fr", "rl", "rr"):
+        base[f"wheel_rps_{w}"] = v_ / TYRE_RADIUS
+    return base[list(FRAME_COLUMNS)]

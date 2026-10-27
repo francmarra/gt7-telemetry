@@ -80,7 +80,12 @@ class LiveServer:
         return f"http://{self._host}:{self._port}/"
 
     async def _index(self, request: Request) -> FileResponse:
-        return FileResponse(STATIC_DIR / "dashboard.html")
+        page = (
+            "dashboard-296.html"
+            if request.query_params.get("layout") == "296"
+            else "dashboard.html"
+        )
+        return FileResponse(STATIC_DIR / page)
 
     async def _receive(self, ws: WebSocket) -> None:
         while True:

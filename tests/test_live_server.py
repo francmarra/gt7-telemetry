@@ -115,3 +115,13 @@ def test_port_in_use_raises() -> None:
             LiveServer(port=port).start()
     assert exc.value.port == port
     assert f"port {port} is in use" in str(exc.value)
+
+
+def test_296_layout_is_served(server: LiveServer) -> None:
+    with urllib.request.urlopen(server.url + "?layout=296") as r:
+        html = r.read().decode()
+    for element in ('id="race1"', 'id="leds"', 'id="gear"', 'id="diff"', 'id="lock-fl"'):
+        assert element in html
+    for asset in ("dashboard-296.js", "dashboard-296.css", "live.js"):
+        with urllib.request.urlopen(server.url + "static/" + asset) as r:
+            assert r.status == 200

@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>GT7 Live · RACE 1</title>
+  <link rel="icon" href="data:,">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link href="https://fonts.googleapis.com/css2?family=Saira+Condensed:wght@500;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/static/dashboard-296.css">
+</head>
+<body>
+  <!-- Race display in the style of the Ferrari 296 GT3's Bosch DDU 10 "RACE 1" page -->
+  <div class="frame">
+    <span class="lock front" id="lock-fl" title="front-left lock-up"></span>
+    <span class="lock rear" id="lock-rl" title="rear-left lock-up"></span>
+    <main id="race1" class="inactive">
+      <header class="top">
+        <div class="page"><span class="tag">RACE 1</span><small id="source"></small></div>
+        <div class="rev">
+          <div id="scale" class="scale"></div>
+          <div id="leds" class="leds" aria-label="shift lights"></div>
+        </div>
+        <div class="tiles2">
+          <div class="tile"><b>FUEL</b><span id="fuel-pct">—</span></div>
+          <div class="tile"><b>LAP</b><span id="lap">—</span></div>
+        </div>
+      </header>
+
+      <section class="left">
+        <div class="tile big"><b>SPEED</b><span id="speed">0</span></div>
+        <div class="quad" aria-label="wheel slip">
+          <div class="cell" id="slip-fl"><b>SLIP FL</b><span>—</span></div>
+          <div class="cell" id="slip-fr"><b>SLIP FR</b><span>—</span></div>
+          <div class="cell" id="slip-rl"><b>SLIP RL</b><span>—</span></div>
+          <div class="cell" id="slip-rr"><b>SLIP RR</b><span>—</span></div>
+        </div>
+        <div class="row3">
+          <div class="tile"><b>THR</b><span id="thr">0</span></div>
+          <div class="tile"><b>BRK</b><span id="brk">0</span></div>
+          <div class="tile" id="aid"><b>AID</b><span>—</span></div>
+        </div>
+      </section>
+
+      <section class="centre">
+        <div class="gear-label">GEAR</div>
+        <div id="gear" class="gear">N</div>
+        <div class="rpm"><span id="rpm">0</span> rpm</div>
+        <div class="row3 fuel">
+          <div class="tile"><b>STINT</b><span id="fuel-stint">—</span></div>
+          <div class="tile"><b>LAP</b><span id="fuel-lap">—</span></div>
+          <div class="tile"><b>PRED</b><span id="fuel-pred">—</span></div>
+        </div>
+      </section>
+
+      <section class="right">
+        <div class="quad" aria-label="tyre temperatures">
+          <div class="cell" id="temp-fl"><b>T FL</b><span>—</span></div>
+          <div class="cell" id="temp-fr"><b>T FR</b><span>—</span></div>
+          <div class="cell" id="temp-rl"><b>T RL</b><span>—</span></div>
+          <div class="cell" id="temp-rr"><b>T RR</b><span>—</span></div>
+        </div>
+        <div class="row3">
+          <div class="tile"><b>LOSS</b><span id="loss">—</span></div>
+          <div class="tile wide"><b>STATUS</b><span id="status">connecting…</span></div>
+        </div>
+      </section>
+
+      <footer class="bottom">
+        <div class="tile time"><b>PREV LAP</b><span id="last">—</span></div>
+        <div class="tile time" id="diff-box"><b>DIFF</b><span id="diff">—</span></div>
+        <div class="tile time"><b>PREDICTED LAP</b><span id="pred">—</span></div>
+      </footer>
+      <div id="hint" class="hint"></div>
+    </main>
+    <span class="lock front" id="lock-fr" title="front-right lock-up"></span>
+    <span class="lock rear" id="lock-rr" title="rear-right lock-up"></span>
+  </div>
+  <script src="/static/live.js"></script>
+  <script src="/static/dashboard-296.js"></script>
+</body>
+</html>

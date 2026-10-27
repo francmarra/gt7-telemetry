@@ -48,6 +48,14 @@ uv run gt7 live --demo <session>     # replay a recorded session as if it were l
 uv run gt7 live --keyboard           # no PS5: drive a toy car with W/A/S/D in the browser
 ```
 
+**Race display layout.** `gt7 live --layout 296` shows a second layout styled after the
+"RACE 1" page of the Ferrari 296 GT3's Bosch DDU 10 race display: shift lights over a rev scale,
+big gear, speed, wheel slip, throttle/brake and TCS/ASM, fuel (level, used this stint, last lap,
+predicted next lap), tyre temperatures (blue cold, black in window, red hot), previous lap, live
+diff to the best lap and predicted lap, plus lock-up lights at the sides (magenta fronts, cyan
+rears). Fields GT7 does not send (tyre pressures, ABS/TC levels, brake bias) are replaced by ones
+it does.
+
 **Shift lights.** The LEDs fill up to the ideal upshift RPM of the current gear and then all
 turn **fluorescent blue**: shift now. The points are learned per car from your own recorded
 sessions (full throttle, straight line, no wheelspin): every gear drives the same engine, so one

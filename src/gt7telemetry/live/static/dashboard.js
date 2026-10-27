@@ -2,7 +2,6 @@
 
 const HISTORY_S = 15;
 const TRAIL = 30;
-const WAIT_MS = 2000;
 const $ = (id) => document.getElementById(id);
 
 const panel = $("panel");
@@ -13,9 +12,7 @@ for (let i = 0; i < 10; i++) {
   leds.appendChild(led);
 }
 
-let ws = null;
 let snap = null;
-let lastMsg = 0;
 let drawPending = false;
 let history = [];  // {t, thr, brk}
 let trail = [];    // {lo, la}
@@ -164,47 +161,6 @@ function onSnapshot(s) {
   if (!drawPending) { drawPending = true; requestAnimationFrame(render); }
 }
 
-function connect() {
-  ws = new WebSocket(`ws://${location.host}/ws`);
-  ws.onopen = () => { lastMsg = Date.now(); };
-  ws.onmessage = (e) => {
-    lastMsg = Date.now();
-    onSnapshot(JSON.parse(e.data));
-  };
-  ws.onclose = () => {
-    setText("status", "disconnected");
-    $("status").classList.add("bad");
-    setTimeout(connect, 1000);
-  };
-}
-
-setInterval(() => {
-  if (!ws || ws.readyState !== WebSocket.OPEN) return;
-  const quiet = Date.now() - lastMsg;
-  const waiting = quiet > WAIT_MS;
-  setText("status", waiting ? `waiting for data… ${Math.floor(quiet / 1000)} s` : "connected");
-  $("status").classList.toggle("bad", waiting);
-}, 250);
-
-// keyboard simulator input
-const keys = { w: false, a: false, s: false, d: false };
-function sendKeys() {
-  if (snap && snap.source === "KEYBOARD" && ws && ws.readyState === WebSocket.OPEN) {
-    ws.send(JSON.stringify(keys));
-  }
-}
-function onKey(e, down) {
-  const k = e.key.toLowerCase();
-  if (!(k in keys) || e.repeat || keys[k] === down) return;
-  keys[k] = down;
-  sendKeys();
-}
-window.addEventListener("keydown", (e) => onKey(e, true));
-window.addEventListener("keyup", (e) => onKey(e, false));
-window.addEventListener("blur", () => {
-  for (const k in keys) keys[k] = false;
-  sendKeys();
-});
 window.addEventListener("resize", () => { if (snap) render(); });
 
-connect();
+startLive(onSnapshot);

@@ -195,9 +195,10 @@ def _live(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
         print(exc, file=sys.stderr)
         close()
         return 1
+    url = server.url + ("?layout=296" if args.layout == "296" else "")
     if not args.no_browser:
-        webbrowser.open(server.url)
-    print(f"live dashboard at {server.url} ({source}); Ctrl+C to stop")
+        webbrowser.open(url)
+    print(f"live dashboard at {url} ({source}); Ctrl+C to stop")
     timer = threading.Timer(args.duration, close) if args.duration else None
     if timer is not None:
         timer.start()
@@ -267,6 +268,12 @@ def build_parser() -> argparse.ArgumentParser:
     _add_session_args(live)
     live.add_argument("--port", type=int, default=8765, help="dashboard port")
     live.add_argument("--no-browser", action="store_true", help="do not open the browser")
+    live.add_argument(
+        "--layout",
+        choices=["default", "296"],
+        default="default",
+        help="dashboard layout (296: Ferrari 296 GT3 style race display)",
+    )
 
     rep = sub.add_parser("replay", help="summarise (and optionally re-parse) a session")
     rep.add_argument("session")

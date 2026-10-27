@@ -264,3 +264,50 @@ def test_lap_validity_survives_a_slow_menu_stretch() -> None:
     feed(s, to_frames(pd.concat([menu, laps], ignore_index=True)))
     n1 = int((laps["lap"] == 1).sum())
     assert s.snapshot()["best_s"] == pytest.approx(n1 * period, abs=0.02)
+
+
+def test_fuel_level_lap_use_and_prediction() -> None:
+    df = session(4)
+    n = len(df) // 4
+    df["fuel"] = 80.0 - np.arange(len(df)) * (2.0 / n)  # 2 L per lap
+    df["fuel_capacity"] = 100.0
+    s = make()
+    feed(s, to_frames(df))
+    fuel = s.snapshot()["fuel"]
+    assert fuel["pct"] == pytest.approx(80.0 - 2.0 * (len(df) - 1) / n, abs=0.01)
+    assert fuel["last_lap"] == pytest.approx(2.0, abs=0.01)
+    assert fuel["pred"] == pytest.approx(2.0, abs=0.01)
+    assert fuel["stint"] == pytest.approx(2.0 * (len(df) - 1) / n, abs=0.01)
+
+
+def test_refuel_starts_a_new_stint() -> None:
+    df = session(2)
+    df["fuel"] = 30.0
+    df.loc[len(df) // 2 :, "fuel"] = 90.0  # pit stop refuel
+    df.loc[len(df) - 1, "fuel"] = 89.5
+    s = make()
+    feed(s, to_frames(df))
+    fuel = s.snapshot()["fuel"]
+    assert fuel["stint"] == pytest.approx(0.5) and fuel["last_lap"] is None
+
+
+def test_no_fuel_capacity_gives_no_percentage() -> None:
+    s = make()
+    s.update(one(fuel=0.0, fuel_capacity=0.0))
+    assert s.snapshot()["fuel"]["pct"] is None
+
+
+def test_aids_and_lockups_are_reported() -> None:
+    s = make()
+    s.update(one(tcs_active=True, asm_active=False, speed_ms=40.0, wheel_rps_fl=20.0 / TYRE_RADIUS))
+    snap = s.snapshot()
+    assert snap["tcs"] and not snap["asm"]
+    assert snap["tyres"]["fl"]["lockup"] and not snap["tyres"]["rr"]["lockup"]
+
+
+def test_snapshot_reports_the_rev_limit() -> None:
+    s = make()
+    s.update(one(rpm=5000.0, rpm_alert_min=7300, rpm_alert_max=8000))
+    assert s.snapshot()["rpm_limit"] == 8000.0
+    s.update(one(rpm=6500.0, rpm_alert_min=0, rpm_alert_max=0))
+    assert s.snapshot()["rpm_limit"] == 6500.0  # max rpm seen, at least 6000

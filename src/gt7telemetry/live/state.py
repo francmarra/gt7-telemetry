@@ -14,7 +14,7 @@ from gt7telemetry.analysis.laps import (
     NOMINAL_PERIOD_S,
 )
 from gt7telemetry.analysis.shift import ShiftPoints
-from gt7telemetry.analysis.tyres import MIN_SLIP_SPEED_MS, WHEELS
+from gt7telemetry.analysis.tyres import MIN_SLIP_SPEED_MS, REFUEL_FRACTION, WHEELS
 from gt7telemetry.capture.frame import TelemetryFrame
 from gt7telemetry.config import TyreConfig
 
@@ -22,6 +22,7 @@ LED_COUNT = 10
 LED_START_FRACTION = 0.7
 MIN_REV_LIMIT = 6000.0
 ACCEL_SMOOTH_FRAMES = 9
+FUEL_PRED_LAPS = 3  # fuel prediction = mean use of the last laps
 MIN_CLOCK_SPAN = 600  # packets (~10 s) before the measured packet rate is trusted
 
 
@@ -39,6 +40,11 @@ class LiveState:
         shift_points_for: Callable[[int], ShiftPoints] | None = None,
     ) -> None:
         self._window = tyres.windows.get(compound.upper()) if compound else None
+        self._lockup_slip = tyres.lockup_slip
+        self._stint_fuel = 0.0  # fuel when the stint started (first frame or last refuel)
+        self._lap_fuel: float | None = None  # fuel when the lap started; None after a refuel
+        self._last_lap_fuel: float | None = None
+        self._lap_fuels: deque[float] = deque(maxlen=FUEL_PRED_LAPS)
         self._source = source
         self._envelope_for = envelope_for
         self._shift_points_for = shift_points_for
@@ -74,6 +80,7 @@ class LiveState:
     def _start_lap(self, f: TelemetryFrame) -> None:
         self._reset_clock(f)
         self._lap_start_pid = f.packet_id
+        self._lap_fuel = f.fuel
         self._interrupted = False
         self._dist = 0.0
         self._trace_d, self._trace_t = [], []
@@ -101,11 +108,18 @@ class LiveState:
             if self._shift_points_for is not None:
                 self._shift = self._shift_points_for(f.car_id)
         self._max_rpm = max(self._max_rpm, f.rpm)
+        if prev is None:
+            self._stint_fuel = f.fuel
+        elif f.fuel - prev.fuel > REFUEL_FRACTION * max(f.fuel_capacity, 1.0):  # refuelled
+            self._stint_fuel, self._lap_fuel = f.fuel, None
         if prev is None or f.packet_id < prev.packet_id or f.lap != prev.lap:
             if prev is not None and prev.lap >= 1 and f.lap == prev.lap + 1:
                 measured = (f.packet_id - self._lap_start_pid) * self._period
                 d, t = np.array(self._trace_d), np.array(self._trace_t)
                 self._pending, self._reports = (measured, self._interrupted, d, t), []
+                if self._lap_fuel is not None and self._lap_fuel >= f.fuel:
+                    self._last_lap_fuel = self._lap_fuel - f.fuel
+                    self._lap_fuels.append(self._last_lap_fuel)
             else:  # first frame, restart or counter reset: the open lap is gone
                 self._pending = None
             self._start_lap(f)
@@ -165,10 +179,13 @@ class LiveState:
             return learned
         return float(f.rpm_alert_min) if f.rpm_alert_min > 0 else None
 
+    def _rev_limit(self, f: TelemetryFrame) -> float:
+        return float(f.rpm_alert_max) if f.rpm_alert_max > 0 else max(self._max_rpm, MIN_REV_LIMIT)
+
     def _leds(self, f: TelemetryFrame, shift_rpm: float | None) -> tuple[int, bool]:
         """LEDs fill from 70 % of the limit up to the shift point (all lit = shift now; the
         rev limit when there is none); the limiter flag (all blinking) is at the rev limit."""
-        limit = float(f.rpm_alert_max) if f.rpm_alert_max > 0 else max(self._max_rpm, MIN_REV_LIMIT)
+        limit = self._rev_limit(f)
         full = shift_rpm if shift_rpm is not None and shift_rpm < limit else limit
         start = LED_START_FRACTION * limit
         if full <= start:
@@ -186,7 +203,8 @@ class LiveState:
         if f.speed_ms >= MIN_SLIP_SPEED_MS:
             wheel = abs(getattr(f, f"wheel_rps_{w}")) * getattr(f, f"tyre_radius_{w}")
             slip = _finite((wheel - f.speed_ms) / f.speed_ms)
-        return {"temp_c": temp, "state": state, "slip": slip}
+        lockup = slip is not None and slip < self._lockup_slip
+        return {"temp_c": temp, "state": state, "slip": slip, "lockup": lockup}
 
     def snapshot(self, loss_pct: float = 0.0) -> dict[str, Any]:
         env = self._envelope
@@ -203,8 +221,9 @@ class LiveState:
             return {
                 "source": self._source, "active": False, "loss_pct": loss_pct,
                 "speed_kmh": 0.0, "rpm": 0.0, "gear": 0, "leds": 0, "limiter": False,
-                "shift_rpm": None, "shift_now": False,
-                "throttle": 0.0, "brake": 0.0, "lap": 0,
+                "rpm_limit": None, "shift_rpm": None, "shift_now": False,
+                "throttle": 0.0, "brake": 0.0, "lap": 0, "tcs": False, "asm": False,
+                "fuel": {"pct": None, "stint": None, "last_lap": None, "pred": None},
                 "current_s": None, "last_s": None, "best_s": None, "delta_s": None,
                 "tyres": {}, "g": {"long": 0.0, "lat": 0.0, "pct": None},
                 "envelope": envelope, "t": 0.0,
@@ -224,8 +243,17 @@ class LiveState:
             "gear": f.gear,
             "leds": leds,
             "limiter": limiter,
+            "rpm_limit": self._rev_limit(f),
             "shift_rpm": shift_rpm,
             "shift_now": shift_rpm is not None and f.rpm >= shift_rpm,
+            "tcs": f.tcs_active,
+            "asm": f.asm_active,
+            "fuel": {
+                "pct": 100 * f.fuel / f.fuel_capacity if f.fuel_capacity > 0 else None,
+                "stint": self._stint_fuel - f.fuel,
+                "last_lap": self._last_lap_fuel,
+                "pred": float(np.mean(self._lap_fuels)) if self._lap_fuels else None,
+            },
             "throttle": f.throttle,
             "brake": f.brake,
             "lap": f.lap,

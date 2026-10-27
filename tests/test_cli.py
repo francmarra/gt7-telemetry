@@ -199,3 +199,10 @@ def test_live_without_history_prints_no_shift_data(
 ) -> None:
     assert main(["live", "--keyboard", "--duration", "0.3", "--no-browser"]) == 0
     assert "using the game's alert" in capsys.readouterr().out
+
+
+def test_live_layout_296_url(
+    capsys: pytest.CaptureFixture[str], fake_server: type[FakeServer]
+) -> None:
+    assert main(["live", "--keyboard", "--layout", "296", "--duration", "0.2", "--no-browser"]) == 0
+    assert "live dashboard at http://127.0.0.1:8765/?layout=296" in capsys.readouterr().out

@@ -65,7 +65,14 @@ class LiveState:
         self._accels: deque[np.ndarray] = deque(maxlen=ACCEL_SMOOTH_FRAMES)
         self._g = (0.0, 0.0)
 
+    def _reset_clock(self, f: TelemetryFrame) -> None:
+        """Fit the packet rate afresh: menus and car swaps arrive slower than on-track running,
+        so one fit over a long session drifts. The previous rate holds until the new fit has
+        MIN_CLOCK_SPAN packets."""
+        self._fit, self._fit_origin = [0.0] * 5, (f.packet_id, f.t_recv)
+
     def _start_lap(self, f: TelemetryFrame) -> None:
+        self._reset_clock(f)
         self._lap_start_pid = f.packet_id
         self._interrupted = False
         self._dist = 0.0
@@ -90,12 +97,10 @@ class LiveState:
         if prev is None or f.car_id != prev.car_id:  # GT7's autopilot can swap cars
             self._envelope = self._envelope_for(f.car_id)
             self._max_rpm = 0.0
+            self._reset_clock(f)
             if self._shift_points_for is not None:
                 self._shift = self._shift_points_for(f.car_id)
         self._max_rpm = max(self._max_rpm, f.rpm)
-        if prev is None or f.packet_id < prev.packet_id:
-            self._fit, self._fit_origin = [0.0] * 5, (f.packet_id, f.t_recv)
-        self._fit_clock(f)
         if prev is None or f.packet_id < prev.packet_id or f.lap != prev.lap:
             if prev is not None and prev.lap >= 1 and f.lap == prev.lap + 1:
                 measured = (f.packet_id - self._lap_start_pid) * self._period
@@ -106,6 +111,7 @@ class LiveState:
             self._start_lap(f)
         elif self._active(f):  # count dropped packets too, or Wi-Fi loss shortens the lap
             self._dist += f.speed_ms * (f.packet_id - prev.packet_id) * self._period
+        self._fit_clock(f)
         if f.paused or f.loading:
             self._interrupted = True
 

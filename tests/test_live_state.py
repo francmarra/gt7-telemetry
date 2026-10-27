@@ -3,6 +3,7 @@ import math
 from dataclasses import replace
 
 import numpy as np
+import pandas as pd
 import pytest
 
 from gt7telemetry.analysis.grip import Envelope, G
@@ -243,3 +244,23 @@ def test_shift_points_follow_a_car_change() -> None:
     s.update(one(car_id=1, gear=2, rpm=7100.0))
     s.update(one(car_id=2, gear=2, rpm=7100.0))
     assert asked == [1, 2] and s.snapshot()["shift_rpm"] == 9000.0
+
+
+def test_lap_validity_survives_a_slow_menu_stretch() -> None:
+    """Menus and car swaps arrive slower than 59.94 Hz; they must not skew later lap times."""
+    period = 1 / 59.936
+    menu = session(1, speed_ms=6.4, first_lap=0)  # ~10 min of lap 0 at 57.9 Hz, off track
+    menu = pd.concat([menu] * 4, ignore_index=True)
+    menu["packet_id"] = range(len(menu))
+    menu["t_recv"] = menu["packet_id"] / 57.9
+    menu["on_track"] = False
+    laps = session(3, speed_ms=6.4)
+    laps["packet_id"] += len(menu)
+    laps["t_recv"] = menu["t_recv"].iloc[-1] + (laps["packet_id"] - len(menu) + 1) * period
+    for lap in (2, 3):
+        n = int((laps["lap"] == lap - 1).sum())
+        laps.loc[laps["lap"] == lap, "last_lap_ms"] = round(n * period * 1000)
+    s = make()
+    feed(s, to_frames(pd.concat([menu, laps], ignore_index=True)))
+    n1 = int((laps["lap"] == 1).sum())
+    assert s.snapshot()["best_s"] == pytest.approx(n1 * period, abs=0.02)

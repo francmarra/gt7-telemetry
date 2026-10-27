@@ -9,6 +9,7 @@ from gt7telemetry.analysis.shift import (
     NODE_RPM,
     EngineFit,
     fit_engine,
+    fit_samples,
     learn_shift_points,
     shift_points,
     useful_samples,
@@ -148,3 +149,39 @@ def test_learn_ignores_frames_of_another_car(tmp_path: Path) -> None:
     learned = learn_shift_points([tmp_path], 1, None)
     assert learned.top_gear == 4
     assert learned.points[1] == pytest.approx(truth(peaky, RATIOS)[1], abs=50)
+
+
+def test_isolated_dense_node_does_not_disable_the_fit() -> None:
+    """A well-sampled rpm node whose neighbours are sparse must not void the whole car."""
+    main = useful_samples(accel_run(peaky, RATIOS, LIMIT), SPIN)
+    island = pd.DataFrame({"gear": 1, "rpm": [1100.0] * 15 + [1400.0] * 15, "a_ms2": 5.0}).assign(
+        speed_ms=lambda d: d["rpm"] / RATIOS[1]
+    )
+    fit = fit_samples(pd.concat([main, island], ignore_index=True))
+    assert fit is not None
+    assert shift_points(fit, LIMIT)[1] == pytest.approx(truth(peaky, RATIOS)[1], abs=50)
+
+
+def test_front_wheelspin_samples_are_ignored() -> None:
+    """FF and 4WD cars spin the front wheels too."""
+    clean = fitted(accel_run(peaky, RATIOS, LIMIT))
+    df = accel_run(peaky, RATIOS, LIMIT)
+    spin = (df["gear"] == 1) & (df.index % 2 == 0)
+    df.loc[spin, ["wheel_rps_fl", "wheel_rps_fr", "rpm"]] *= 1.3
+    assert fitted(df)[1] == pytest.approx(clean[1], abs=50)
+
+
+def test_lift_before_a_shift_and_the_limiter_are_ignored() -> None:
+    df = accel_run(peaky, RATIOS, LIMIT, repeats=1)
+    kept = set(useful_samples(df, SPIN).index)
+    first_lift = int(df.index[df["throttle"] < 1][0])
+    assert not kept & set(range(first_lift - 5, first_lift))  # smoothing reaches 4 frames back
+    near_limit = set(df.index[df["rpm"] >= LIMIT - 100])
+    assert near_limit and not kept & near_limit
+
+
+def test_top_gear_is_the_highest_gear_driven(tmp_path: Path) -> None:
+    df = accel_run(peaky, RATIOS, LIMIT, car_id=1)
+    df.loc[df["gear"] == 4, "throttle"] = 0.5  # never full throttle in 4th: no samples there
+    _store(tmp_path, "s", df, None, "2026-10-01T10:00:00")
+    assert learn_shift_points([tmp_path], 1, None).top_gear == 4

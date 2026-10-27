@@ -16,8 +16,7 @@ import pyarrow as pa
 
 from gt7telemetry.analysis.grip import G, add_body_accel
 from gt7telemetry.analysis.laps import add_distance, add_lap_ids
-from gt7telemetry.analysis.tyres import add_slip
-from gt7telemetry.config import load_tyre_config
+from gt7telemetry.analysis.tyres import WHEELS, add_slip
 from gt7telemetry.recorder.session import read_meta
 from gt7telemetry.recorder.writer import FRAMES_FILE
 from gt7telemetry.replay.reader import list_sessions, load_frames
@@ -30,6 +29,9 @@ NODE_RPM = 250.0
 MIN_NODE_SAMPLES = 30
 SEARCH_STEP_RPM = 25.0
 MAX_SESSIONS = 20
+MAX_FIT_SLIP = 0.05  # any wheel: above this the tyres, not the engine, limit the push
+LIFT_FRAMES = 5  # add_body_accel smooths over 9 frames: keep clear of lifts and shifts
+LIMITER_MARGIN_RPM = 100.0
 
 
 @dataclass(frozen=True)
@@ -54,7 +56,10 @@ def useful_samples(frames: pd.DataFrame, wheelspin_slip: float) -> pd.DataFrame:
     f = add_slip(add_body_accel(add_distance(add_lap_ids(frames))))
     changed = f["gear"].ne(f["gear"].shift())
     since_shift = f["t_s"] - f["t_s"].where(changed).ffill()
-    spin = (f["slip_rl"] > wheelspin_slip) | (f["slip_rr"] > wheelspin_slip)
+    spin = f[[f"slip_{w}" for w in WHEELS]].max(axis=1) > wheelspin_slip
+    lift = (f["throttle"] < MIN_THROTTLE) | changed
+    near_lift = lift.rolling(2 * LIFT_FRAMES + 1, center=True, min_periods=1).max().astype(bool)
+    limiter = (f["rpm_alert_max"] > 0) & (f["rpm"] >= f["rpm_alert_max"] - LIMITER_MARGIN_RPM)
     mask = (
         (f["throttle"] >= MIN_THROTTLE)
         & (f["brake"] == 0)
@@ -65,6 +70,8 @@ def useful_samples(frames: pd.DataFrame, wheelspin_slip: float) -> pd.DataFrame:
         & ~f["paused"]
         & ~f["loading"]
         & ~spin
+        & ~near_lift
+        & ~limiter
         & (f["gear"] > 0)
     )
     out = f.loc[mask, ["gear", "rpm", "speed_ms"]].copy()
@@ -74,9 +81,13 @@ def useful_samples(frames: pd.DataFrame, wheelspin_slip: float) -> pd.DataFrame:
 
 def fit_engine(sessions: Sequence[pd.DataFrame], wheelspin_slip: float) -> EngineFit | None:
     parts = [useful_samples(s, wheelspin_slip) for s in sessions if len(s)]
-    if not parts:
+    return fit_samples(pd.concat(parts, ignore_index=True)) if parts else None
+
+
+def fit_samples(s: pd.DataFrame) -> EngineFit | None:
+    """Least-squares engine curve from useful_samples() rows (gear, rpm, speed_ms, a_ms2)."""
+    if s.empty:
         return None
-    s = pd.concat(parts, ignore_index=True)
     gear = s["gear"].to_numpy(dtype=int)
     rpm_per_ms = (s["rpm"] / s["speed_ms"]).to_numpy(dtype=float)
     ratios = {
@@ -95,6 +106,9 @@ def fit_engine(sessions: Sequence[pd.DataFrame], wheelspin_slip: float) -> Engin
     support = np.bincount(j, minlength=len(nodes)) + np.bincount(j + 1, minlength=len(nodes))
     keep = support >= MIN_NODE_SAMPLES
     rows = keep[j] & keep[j + 1]  # a sample touching a sparse node would bias its neighbour
+    touched = np.zeros(len(nodes), dtype=bool)
+    touched[j[rows]] = touched[j[rows] + 1] = True
+    keep &= touched  # a dense node whose rows were all dropped would be an all-zero column
     if rows.sum() < MIN_NODE_SAMPLES:
         return None
     k = s["gear"].map(ratios).to_numpy(dtype=float)[rows]
@@ -175,7 +189,7 @@ def learn_shift_points(roots: Sequence[Path], car_id: int, bop: str | None) -> S
         df = df[df["car_id"] == car_id]  # GT7's autopilot can swap cars mid-recording
         if len(df):
             frames.append(df.reset_index(drop=True))
-    fit = fit_engine(frames, load_tyre_config().wheelspin_slip) if frames else None
+    fit = fit_engine(frames, MAX_FIT_SLIP) if frames else None
     if fit is None:
         return ShiftPoints({}, None, f"no shift data for car {car_id}")
     alerts = [int(f["rpm_alert_max"].max()) for f in frames]
@@ -184,6 +198,6 @@ def learn_shift_points(roots: Sequence[Path], car_id: int, bop: str | None) -> S
     )
     return ShiftPoints(
         shift_points(fit, rev_limit),
-        max(fit.ratios),
+        max(int(f["gear"].max()) for f in frames),  # gears never driven flat out count too
         f"car {car_id}, {label}, {len(frames)} sessions",
     )

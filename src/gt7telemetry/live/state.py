@@ -1,0 +1,189 @@
+"""Live dashboard state: per-frame calculations turned into a JSON snapshot. No I/O, no clock."""
+
+import math
+from collections import deque
+from collections.abc import Callable
+from typing import Any
+
+import numpy as np
+
+from gt7telemetry.analysis.grip import FORWARD, RIGHT, Envelope, G, rotate_to_body
+from gt7telemetry.analysis.laps import (
+    LAP_TIME_TOLERANCE_MS,
+    LAST_LAP_SAMPLE_FRAMES,
+    NOMINAL_PERIOD_S,
+)
+from gt7telemetry.analysis.tyres import MIN_SLIP_SPEED_MS, WHEELS
+from gt7telemetry.capture.frame import TelemetryFrame
+from gt7telemetry.config import TyreConfig
+
+LED_COUNT = 10
+LED_START_FRACTION = 0.7
+MIN_REV_LIMIT = 6000.0
+ACCEL_SMOOTH_FRAMES = 9
+
+
+def _finite(x: float) -> float | None:
+    return x if math.isfinite(x) else None
+
+
+class LiveState:
+    def __init__(
+        self,
+        tyres: TyreConfig,
+        compound: str | None,
+        source: str,
+        envelope_for: Callable[[int], Envelope | None] = lambda car_id: None,
+    ) -> None:
+        self._window = tyres.windows.get(compound.upper()) if compound else None
+        self._source = source
+        self._envelope_for = envelope_for
+        self._envelope: Envelope | None = None
+        self._frame: TelemetryFrame | None = None
+        self._max_rpm = 0.0
+        self._lap_start_pid = 0
+        self._interrupted = False
+        self._dist = 0.0
+        self._trace_d: list[float] = []
+        self._trace_t: list[float] = []
+        # finished lap waiting for the game to report its time: (measured s, interrupted, d, t)
+        self._pending: tuple[float, bool, np.ndarray, np.ndarray] | None = None
+        self._reports: list[int] = []
+        self._last_s: float | None = None
+        self._best_s: float | None = None
+        self._best_trace: tuple[np.ndarray, np.ndarray] | None = None
+        self._delta: float | None = None
+        self._accels: deque[np.ndarray] = deque(maxlen=ACCEL_SMOOTH_FRAMES)
+        self._g = (0.0, 0.0)
+
+    def _start_lap(self, f: TelemetryFrame) -> None:
+        self._lap_start_pid = f.packet_id
+        self._interrupted = False
+        self._dist = 0.0
+        self._trace_d, self._trace_t = [], []
+        self._delta = None
+
+    def _finish_pending(self) -> None:
+        assert self._pending is not None
+        measured, interrupted, d, t = self._pending
+        self._pending = None
+        reported = float(np.median(self._reports))
+        if reported < 0:
+            return
+        self._last_s = reported / 1000
+        valid = not interrupted and abs(reported - measured * 1000) <= LAP_TIME_TOLERANCE_MS
+        if valid and (self._best_s is None or self._last_s < self._best_s):
+            self._best_s = self._last_s
+            self._best_trace = (d, t)
+
+    def update(self, f: TelemetryFrame) -> None:
+        prev = self._frame
+        if prev is None:
+            self._envelope = self._envelope_for(f.car_id)
+        self._max_rpm = max(self._max_rpm, f.rpm)
+        if prev is None or f.packet_id < prev.packet_id or f.lap != prev.lap:
+            if prev is not None and prev.lap >= 1 and f.lap == prev.lap + 1:
+                measured = (f.packet_id - self._lap_start_pid) * NOMINAL_PERIOD_S
+                d, t = np.array(self._trace_d), np.array(self._trace_t)
+                self._pending, self._reports = (measured, self._interrupted, d, t), []
+            else:  # first frame, restart or counter reset: the open lap is gone
+                self._pending = None
+            self._start_lap(f)
+        elif self._active(f):
+            self._dist += f.speed_ms * NOMINAL_PERIOD_S
+        if f.paused or f.loading:
+            self._interrupted = True
+
+        lap_time = (f.packet_id - self._lap_start_pid) * NOMINAL_PERIOD_S
+        if self._active(f):
+            self._trace_d.append(self._dist)
+            self._trace_t.append(lap_time)
+        if self._pending is not None:
+            self._reports.append(f.last_lap_ms)
+            if len(self._reports) >= LAST_LAP_SAMPLE_FRAMES:
+                self._finish_pending()
+        if self._active(f) and self._best_trace is not None:
+            d, t = self._best_trace
+            self._delta = lap_time - float(np.interp(self._dist, d, t))
+
+        if prev is not None and f.packet_id > prev.packet_id:
+            dt = (f.packet_id - prev.packet_id) * NOMINAL_PERIOD_S
+            dv = np.array([f.vel_x - prev.vel_x, f.vel_y - prev.vel_y, f.vel_z - prev.vel_z])
+            self._accels.append(dv / dt)
+            quat = np.array([[f.rot_qx, f.rot_qy, f.rot_qz, f.rot_qw]])
+            body = rotate_to_body(np.mean(self._accels, axis=0)[None, :], quat)[0]
+            self._g = (float(body @ FORWARD / G), float(body @ RIGHT / G))
+        self._frame = f
+
+    @staticmethod
+    def _active(f: TelemetryFrame) -> bool:
+        return f.on_track and not f.paused and not f.loading
+
+    def _leds(self, f: TelemetryFrame) -> tuple[int, bool]:
+        limit = float(f.rpm_alert_max) if f.rpm_alert_max > 0 else max(self._max_rpm, MIN_REV_LIMIT)
+        start = float(f.rpm_alert_min) if f.rpm_alert_min > 0 else LED_START_FRACTION * limit
+        if limit <= start:
+            return (LED_COUNT if f.rpm >= limit else 0), f.rpm >= limit
+        leds = math.ceil((f.rpm - start) / (limit - start) * LED_COUNT)
+        return min(max(leds, 0), LED_COUNT), f.rpm >= limit
+
+    def _tyre(self, f: TelemetryFrame, w: str) -> dict[str, Any]:
+        temp = float(getattr(f, f"tyre_temp_{w}"))
+        state = None
+        if self._window is not None:
+            low, high = self._window.low_c, self._window.high_c
+            state = "cold" if temp < low else "hot" if temp > high else "ok"
+        slip = None
+        if f.speed_ms >= MIN_SLIP_SPEED_MS:
+            wheel = abs(getattr(f, f"wheel_rps_{w}")) * getattr(f, f"tyre_radius_{w}")
+            slip = _finite((wheel - f.speed_ms) / f.speed_ms)
+        return {"temp_c": temp, "state": state, "slip": slip}
+
+    def snapshot(self, loss_pct: float = 0.0) -> dict[str, Any]:
+        env = self._envelope
+        envelope = (
+            None
+            if env is None
+            else {
+                "radii_g": [_finite(float(r)) for r in env.radii_g],
+                "provisional": env.provisional,
+            }
+        )
+        f = self._frame
+        if f is None:
+            return {
+                "source": self._source, "active": False, "loss_pct": loss_pct,
+                "speed_kmh": 0.0, "rpm": 0.0, "gear": 0, "leds": 0, "limiter": False,
+                "throttle": 0.0, "brake": 0.0, "lap": 0,
+                "current_s": None, "last_s": None, "best_s": None, "delta_s": None,
+                "tyres": {}, "g": {"long": 0.0, "lat": 0.0, "pct": None},
+                "envelope": envelope, "t": 0.0,
+            }  # fmt: skip
+        leds, limiter = self._leds(f)
+        a_long, a_lat = self._g
+        pct = None
+        if env is not None:
+            pct = _finite(100 * float(env.limit_fraction(np.array([a_long]), np.array([a_lat]))[0]))
+        return {
+            "source": self._source,
+            "active": self._active(f),
+            "loss_pct": loss_pct,
+            "speed_kmh": f.speed_ms * 3.6,
+            "rpm": f.rpm,
+            "gear": f.gear,
+            "leds": leds,
+            "limiter": limiter,
+            "throttle": f.throttle,
+            "brake": f.brake,
+            "lap": f.lap,
+            "current_s": (f.packet_id - self._lap_start_pid) * NOMINAL_PERIOD_S
+            if f.lap >= 1
+            else None,
+            "last_s": self._last_s,
+            "best_s": self._best_s,
+            "delta_s": self._delta,
+            "tyres": {w: self._tyre(f, w) for w in WHEELS},
+            "g": {"long": a_long, "lat": a_lat, "pct": pct},
+            "envelope": envelope,
+            "t": f.packet_id * NOMINAL_PERIOD_S,
+        }

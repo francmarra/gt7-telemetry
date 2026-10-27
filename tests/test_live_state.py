@@ -1,0 +1,176 @@
+import json
+import math
+from dataclasses import replace
+
+import numpy as np
+import pytest
+
+from gt7telemetry.analysis.grip import Envelope, G
+from gt7telemetry.capture.frame import TelemetryFrame
+from gt7telemetry.config import load_tyre_config
+from gt7telemetry.live.state import LiveState
+from tests.helpers.synth import TYRE_RADIUS, session, stadium_lap, to_frames, track_length
+
+CFG = load_tyre_config()
+LAP_S = round(track_length() / 40.0 * 60) / 60  # synthetic lap at the default 40 m/s
+
+
+def make(compound: str | None = "RM", envelope: Envelope | None = None) -> LiveState:
+    return LiveState(CFG, compound, "PS5", envelope_for=lambda car_id: envelope)
+
+
+def feed(state: LiveState, frames: list[TelemetryFrame]) -> None:
+    for f in frames:
+        state.update(f)
+
+
+def one(**kw: float | int | bool) -> TelemetryFrame:
+    return replace(to_frames(stadium_lap())[0], **kw)  # type: ignore[arg-type]
+
+
+def test_leds_use_packet_rev_alert() -> None:
+    s = make()
+    for rpm, leds in [(6400, 0), (7000, 5), (7500, 10)]:
+        s.update(one(rpm=float(rpm), rpm_alert_min=6500, rpm_alert_max=7500))
+        snap = s.snapshot()
+        assert snap["leds"] == leds
+        assert snap["limiter"] is (rpm >= 7500)
+
+
+def test_leds_fall_back_to_max_rpm_seen() -> None:
+    s = make()
+    s.update(one(rpm=5000.0, rpm_alert_min=0, rpm_alert_max=0))  # limit 6000, start 4200
+    assert s.snapshot()["leds"] == 5
+    s.update(one(rpm=8000.0, rpm_alert_min=0, rpm_alert_max=0))
+    assert s.snapshot()["leds"] == 10 and s.snapshot()["limiter"]
+    s.update(one(rpm=7000.0, rpm_alert_min=0, rpm_alert_max=0))  # limit 8000, start 5600
+    assert s.snapshot()["leds"] == 6 and not s.snapshot()["limiter"]
+
+
+def test_lap_times_after_lap_change() -> None:
+    s = make()
+    feed(s, to_frames(session(3)))
+    snap = s.snapshot()
+    assert snap["lap"] == 3
+    assert snap["last_s"] == pytest.approx(LAP_S, abs=0.02)
+    assert snap["best_s"] == pytest.approx(LAP_S, abs=0.02)
+    assert snap["current_s"] == pytest.approx(LAP_S - 1 / 60, abs=0.02)
+
+
+def test_delta_one_second_slower_lap() -> None:
+    lap1 = stadium_lap(speed_ms=40.0, lap=1)
+    n1 = len(lap1)
+    v2 = track_length() / (track_length() / 40.0 + 1.0)
+    lap2 = stadium_lap(
+        speed_ms=v2, lap=2, t0=n1 / 60, packet_id0=n1, last_lap_ms=round(n1 / 60 * 1000)
+    )
+    s = make()
+    feed(s, to_frames(lap1))
+    frames2 = to_frames(lap2)
+    half = len(frames2) // 2
+    feed(s, frames2[:half])
+    assert s.snapshot()["delta_s"] == pytest.approx(0.5, abs=0.05)
+    feed(s, frames2[half:])
+    assert s.snapshot()["delta_s"] == pytest.approx(1.0, abs=0.05)
+
+
+def test_no_best_lap_gives_no_delta() -> None:
+    s = make()
+    feed(s, to_frames(stadium_lap())[:500])
+    assert s.snapshot()["delta_s"] is None
+
+
+def test_invalid_lap_with_pause_never_becomes_best() -> None:
+    frames = to_frames(session(3))
+    frames[100] = replace(frames[100], paused=True)
+    s = make()
+    feed(s, frames[: len(frames) * 2 // 3 - 10])  # lap 1 (paused) done, lap 2 not yet
+    assert s.snapshot()["best_s"] is None
+
+
+def test_lap_with_wrong_reported_time_never_becomes_best() -> None:
+    df = session(2)
+    df.loc[df["lap"] == 2, "last_lap_ms"] += 500
+    s = make()
+    feed(s, to_frames(df))
+    snap = s.snapshot()
+    assert snap["best_s"] is None
+    assert snap["last_s"] == pytest.approx(LAP_S + 0.5, abs=0.02)
+
+
+def test_tyre_states() -> None:
+    f = one(tyre_temp_fl=40.0, tyre_temp_fr=80.0, tyre_temp_rl=100.0, tyre_temp_rr=80.0)
+    s = make("RM")
+    s.update(f)
+    tyres = s.snapshot()["tyres"]
+    assert [tyres[w]["state"] for w in ("fl", "fr", "rl", "rr")] == ["cold", "ok", "hot", "ok"]
+    assert tyres["fl"]["temp_c"] == 40.0
+    s = make(None)
+    s.update(f)
+    assert s.snapshot()["tyres"]["fl"]["state"] is None
+
+
+def test_slip_none_below_3_ms() -> None:
+    s = make()
+    s.update(one(speed_ms=2.0, wheel_rps_fl=2.0 / TYRE_RADIUS))
+    assert s.snapshot()["tyres"]["fl"]["slip"] is None
+    s.update(one(speed_ms=40.0, wheel_rps_fl=44.0 / TYRE_RADIUS))
+    assert s.snapshot()["tyres"]["fl"]["slip"] == pytest.approx(0.1, abs=1e-6)
+
+
+def test_point_on_envelope_boundary_is_100_pct() -> None:
+    v = math.sqrt(G * 50.0)  # 1 g in the 50 m arcs
+    frames = to_frames(stadium_lap(speed_ms=v))
+    mid_arc = round((300.0 + math.pi * 50.0 / 2) / v * 60)
+    s = make(envelope=Envelope(radii_g=np.full(36, 1.0), sessions=2))
+    feed(s, frames[:mid_arc])
+    g = s.snapshot()["g"]
+    assert math.hypot(g["long"], g["lat"]) == pytest.approx(1.0, abs=0.05)
+    assert g["pct"] == pytest.approx(100.0, abs=5.0)
+    assert s.snapshot()["envelope"] == {"radii_g": [1.0] * 36, "provisional": False}
+
+
+def test_menu_frames_are_inactive_and_freeze_delta() -> None:
+    frames = to_frames(session(2))
+    n1 = len(frames) // 2
+    s = make()
+    feed(s, frames[: n1 + 60])
+    before = s.snapshot()["delta_s"]
+    assert before is not None and s.snapshot()["active"]
+    feed(s, [replace(f, on_track=False) for f in frames[n1 + 60 : n1 + 90]])
+    assert not s.snapshot()["active"]
+    assert s.snapshot()["delta_s"] == before
+
+
+def test_restart_keeps_best_and_restarts_lap() -> None:
+    frames = to_frames(session(3))
+    s = make()
+    feed(s, frames)
+    best = s.snapshot()["best_s"]
+    restart = to_frames(stadium_lap(lap=1, packet_id0=len(frames)))[:120]
+    feed(s, restart)
+    snap = s.snapshot()
+    assert snap["lap"] == 1 and snap["best_s"] == best
+    assert snap["current_s"] == pytest.approx(119 / 60, abs=1e-6)
+
+
+def test_counter_reset_restarts_current_lap() -> None:
+    frames = to_frames(session(2))
+    n1 = len(frames) // 2
+    s = make()
+    feed(s, frames[: n1 + 300])
+    best = s.snapshot()["best_s"]
+    feed(s, [replace(f, packet_id=k) for k, f in enumerate(frames[n1 + 300 : n1 + 360])])
+    snap = s.snapshot()
+    assert 0 <= snap["current_s"] == pytest.approx(59 / 60, abs=1e-6)
+    assert snap["best_s"] == best
+
+
+def test_snapshot_is_json_serialisable() -> None:
+    s = make(envelope=Envelope(radii_g=np.array([np.nan, 1.0]), sessions=1))
+    json.dumps(s.snapshot(), allow_nan=False)
+    feed(s, to_frames(session(2)))
+    snap = s.snapshot(loss_pct=1.5)
+    json.dumps(snap, allow_nan=False)
+    assert snap["source"] == "PS5" and snap["loss_pct"] == 1.5
+    assert snap["envelope"]["radii_g"][0] is None and snap["envelope"]["provisional"]

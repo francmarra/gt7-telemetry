@@ -6,6 +6,7 @@ import numpy as np
 import pytest
 
 from gt7telemetry.analysis.grip import Envelope, G
+from gt7telemetry.analysis.shift import ShiftPoints
 from gt7telemetry.capture.frame import TelemetryFrame
 from gt7telemetry.config import load_tyre_config
 from gt7telemetry.live.state import LiveState
@@ -199,3 +200,46 @@ def test_lap_times_use_the_real_packet_rate() -> None:
     feed(s, to_frames(df))
     n1 = int((df["lap"] == 1).sum())
     assert s.snapshot()["best_s"] == pytest.approx(n1 * period, abs=0.01)
+
+
+def shifting(points: dict[int, float | None], top: int | None = 6) -> LiveState:
+    return LiveState(
+        CFG, "RM", "PS5", shift_points_for=lambda car_id: ShiftPoints(points, top, "test")
+    )
+
+
+def test_shift_rpm_uses_learned_point() -> None:
+    s = shifting({2: 7350.0})
+    s.update(one(gear=2, rpm=7400.0, rpm_alert_min=7300, rpm_alert_max=8000))
+    snap = s.snapshot()
+    assert snap["shift_rpm"] == 7350.0 and snap["shift_now"] and snap["leds"] == 10
+    s.update(one(gear=2, rpm=7000.0, rpm_alert_min=7300, rpm_alert_max=8000))
+    assert not s.snapshot()["shift_now"] and s.snapshot()["leds"] < 10
+
+
+def test_shift_rpm_falls_back_to_game_alert() -> None:
+    s = shifting({2: 7350.0, 3: None})
+    s.update(one(gear=3, rpm=7310.0, rpm_alert_min=7300, rpm_alert_max=8000))
+    assert s.snapshot()["shift_rpm"] == 7300.0 and s.snapshot()["shift_now"]
+
+
+def test_top_gear_and_neutral_never_shift() -> None:
+    s = shifting({5: 7000.0}, top=6)
+    for gear in (6, 0):
+        s.update(one(gear=gear, rpm=7900.0, rpm_alert_min=7300, rpm_alert_max=8000))
+        snap = s.snapshot()
+        assert snap["shift_rpm"] is None and not snap["shift_now"]
+
+
+def test_shift_points_follow_a_car_change() -> None:
+    asked: list[int] = []
+
+    def points_for(car_id: int) -> ShiftPoints:
+        asked.append(car_id)
+        return ShiftPoints({2: 7000.0 if car_id == 1 else 9000.0}, 6, "test")
+
+    s = LiveState(CFG, "RM", "PS5", shift_points_for=points_for)
+    s.update(one(car_id=1, gear=2, rpm=7100.0))
+    s.update(one(car_id=1, gear=2, rpm=7100.0))
+    s.update(one(car_id=2, gear=2, rpm=7100.0))
+    assert asked == [1, 2] and s.snapshot()["shift_rpm"] == 9000.0

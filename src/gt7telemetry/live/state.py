@@ -13,6 +13,7 @@ from gt7telemetry.analysis.laps import (
     LAST_LAP_SAMPLE_FRAMES,
     NOMINAL_PERIOD_S,
 )
+from gt7telemetry.analysis.shift import ShiftPoints
 from gt7telemetry.analysis.tyres import MIN_SLIP_SPEED_MS, WHEELS
 from gt7telemetry.capture.frame import TelemetryFrame
 from gt7telemetry.config import TyreConfig
@@ -35,10 +36,13 @@ class LiveState:
         compound: str | None,
         source: str,
         envelope_for: Callable[[int], Envelope | None] = lambda car_id: None,
+        shift_points_for: Callable[[int], ShiftPoints] | None = None,
     ) -> None:
         self._window = tyres.windows.get(compound.upper()) if compound else None
         self._source = source
         self._envelope_for = envelope_for
+        self._shift_points_for = shift_points_for
+        self._shift: ShiftPoints | None = None
         self._envelope: Envelope | None = None
         self._frame: TelemetryFrame | None = None
         self._max_rpm = 0.0
@@ -83,8 +87,11 @@ class LiveState:
 
     def update(self, f: TelemetryFrame) -> None:
         prev = self._frame
-        if prev is None:
+        if prev is None or f.car_id != prev.car_id:  # GT7's autopilot can swap cars
             self._envelope = self._envelope_for(f.car_id)
+            self._max_rpm = 0.0
+            if self._shift_points_for is not None:
+                self._shift = self._shift_points_for(f.car_id)
         self._max_rpm = max(self._max_rpm, f.rpm)
         if prev is None or f.packet_id < prev.packet_id:
             self._fit, self._fit_origin = [0.0] * 5, (f.packet_id, f.t_recv)
@@ -141,11 +148,22 @@ class LiveState:
     def _active(f: TelemetryFrame) -> bool:
         return f.on_track and not f.paused and not f.loading
 
-    def _leds(self, f: TelemetryFrame) -> tuple[int, bool]:
-        """LEDs fill from 70 % of the limit up to the game's shift alert (all lit = shift now);
-        the limiter flag (all blinking) is at the rev limit."""
+    def _shift_rpm(self, f: TelemetryFrame) -> float | None:
+        """Learned shift point of the current gear, else the game's alert; None in neutral,
+        reverse and top gear."""
+        top = self._shift.top_gear if self._shift is not None else None
+        if f.gear <= 0 or (top is not None and f.gear >= top):
+            return None
+        learned = self._shift.points.get(f.gear) if self._shift is not None else None
+        if learned is not None:
+            return learned
+        return float(f.rpm_alert_min) if f.rpm_alert_min > 0 else None
+
+    def _leds(self, f: TelemetryFrame, shift_rpm: float | None) -> tuple[int, bool]:
+        """LEDs fill from 70 % of the limit up to the shift point (all lit = shift now; the
+        rev limit when there is none); the limiter flag (all blinking) is at the rev limit."""
         limit = float(f.rpm_alert_max) if f.rpm_alert_max > 0 else max(self._max_rpm, MIN_REV_LIMIT)
-        full = float(f.rpm_alert_min) if 0 < f.rpm_alert_min < limit else limit
+        full = shift_rpm if shift_rpm is not None and shift_rpm < limit else limit
         start = LED_START_FRACTION * limit
         if full <= start:
             return (LED_COUNT if f.rpm >= full else 0), f.rpm >= limit
@@ -179,12 +197,14 @@ class LiveState:
             return {
                 "source": self._source, "active": False, "loss_pct": loss_pct,
                 "speed_kmh": 0.0, "rpm": 0.0, "gear": 0, "leds": 0, "limiter": False,
+                "shift_rpm": None, "shift_now": False,
                 "throttle": 0.0, "brake": 0.0, "lap": 0,
                 "current_s": None, "last_s": None, "best_s": None, "delta_s": None,
                 "tyres": {}, "g": {"long": 0.0, "lat": 0.0, "pct": None},
                 "envelope": envelope, "t": 0.0,
             }  # fmt: skip
-        leds, limiter = self._leds(f)
+        shift_rpm = self._shift_rpm(f)
+        leds, limiter = self._leds(f, shift_rpm)
         a_long, a_lat = self._g
         pct = None
         if env is not None:
@@ -198,6 +218,8 @@ class LiveState:
             "gear": f.gear,
             "leds": leds,
             "limiter": limiter,
+            "shift_rpm": shift_rpm,
+            "shift_now": shift_rpm is not None and f.rpm >= shift_rpm,
             "throttle": f.throttle,
             "brake": f.brake,
             "lap": f.lap,

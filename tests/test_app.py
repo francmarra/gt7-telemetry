@@ -88,3 +88,31 @@ def test_analysis_failure_shows_error(sessions_root: Path, monkeypatch: pytest.M
     monkeypatch.setattr("gt7telemetry.analysis.pipeline.analyse_session", boom)
     at = run_app(sessions_root, monkeypatch)
     assert any("Could not analyse this session: boom" in e.value for e in at.error)
+
+
+def _analyse_cache_bytes() -> int:
+    from streamlit.runtime.caching import cache_data_api
+
+    stats = cache_data_api.get_data_cache_stats_provider().get_stats().values()
+    return sum(s.byte_length for fam in stats for s in fam if "analyse" in s.cache_name)
+
+
+def test_live_session_cache_is_bounded(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import os
+    import time
+
+    import streamlit as st
+
+    st.cache_data.clear()
+    path = write_session(tmp_path, session(4))
+    (path / "frames.parts").mkdir()
+    (path / "frames.parquet").rename(path / "frames.parts" / "part-00001.parquet")
+    at = run_app(tmp_path, monkeypatch)
+    one_entry = _analyse_cache_bytes()
+    assert one_entry > 0
+    t = time.time()
+    for i in range(12):  # every new live chunk rewrites meta.json -> new cache key
+        os.utime(path / "meta.json", (t + i, t + i))
+        at.run()
+        assert not at.exception, at.exception
+    assert _analyse_cache_bytes() <= 8.5 * one_entry

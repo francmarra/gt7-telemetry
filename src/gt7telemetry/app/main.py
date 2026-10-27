@@ -26,7 +26,8 @@ def session_roots() -> list[Path]:
     return [Path(p) for p in raw.split(os.pathsep) if p]
 
 
-@st.cache_data(show_spinner="Analysing session...")
+# a live session gets a new key every chunk: bound the cache or RAM grows with every rerun
+@st.cache_data(show_spinner="Analysing session...", max_entries=8)
 def analyse(
     session: str, meta_mtime: float, sessions_stamp: float, roots: tuple[str, ...]
 ) -> SessionAnalysis:

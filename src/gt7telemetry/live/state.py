@@ -89,8 +89,8 @@ class LiveState:
             else:  # first frame, restart or counter reset: the open lap is gone
                 self._pending = None
             self._start_lap(f)
-        elif self._active(f):
-            self._dist += f.speed_ms * NOMINAL_PERIOD_S
+        elif self._active(f):  # count dropped packets too, or Wi-Fi loss shortens the lap
+            self._dist += f.speed_ms * (f.packet_id - prev.packet_id) * NOMINAL_PERIOD_S
         if f.paused or f.loading:
             self._interrupted = True
 

@@ -174,3 +174,13 @@ def test_snapshot_is_json_serialisable() -> None:
     json.dumps(snap, allow_nan=False)
     assert snap["source"] == "PS5" and snap["loss_pct"] == 1.5
     assert snap["envelope"]["radii_g"][0] is None and snap["envelope"]["provisional"]
+
+
+def test_packet_loss_does_not_bias_delta() -> None:
+    """Dropped packets must not shorten the integrated distance (Wi-Fi loses ~1 %)."""
+    frames = to_frames(session(2))
+    n1 = len(frames) // 2
+    lossy = frames[:n1] + [f for i, f in enumerate(frames[n1:]) if i % 50 != 25]
+    s = make()
+    feed(s, lossy)
+    assert s.snapshot()["delta_s"] == pytest.approx(0.0, abs=0.05)

@@ -21,6 +21,7 @@ LED_COUNT = 10
 LED_START_FRACTION = 0.7
 MIN_REV_LIMIT = 6000.0
 ACCEL_SMOOTH_FRAMES = 9
+MIN_CLOCK_SPAN = 600  # packets (~10 s) before the measured packet rate is trusted
 
 
 def _finite(x: float) -> float | None:
@@ -42,6 +43,10 @@ class LiveState:
         self._frame: TelemetryFrame | None = None
         self._max_rpm = 0.0
         self._lap_start_pid = 0
+        # least-squares fit of t_recv against packet_id: GT7 sends at ~59.94 Hz, not 60
+        self._fit = [0.0] * 5  # n, Σx, Σy, Σxy, Σx² with x = packet_id - pid0, y = t_recv - t0
+        self._fit_origin = (0, 0.0)
+        self._period = NOMINAL_PERIOD_S
         self._interrupted = False
         self._dist = 0.0
         self._trace_d: list[float] = []
@@ -81,20 +86,23 @@ class LiveState:
         if prev is None:
             self._envelope = self._envelope_for(f.car_id)
         self._max_rpm = max(self._max_rpm, f.rpm)
+        if prev is None or f.packet_id < prev.packet_id:
+            self._fit, self._fit_origin = [0.0] * 5, (f.packet_id, f.t_recv)
+        self._fit_clock(f)
         if prev is None or f.packet_id < prev.packet_id or f.lap != prev.lap:
             if prev is not None and prev.lap >= 1 and f.lap == prev.lap + 1:
-                measured = (f.packet_id - self._lap_start_pid) * NOMINAL_PERIOD_S
+                measured = (f.packet_id - self._lap_start_pid) * self._period
                 d, t = np.array(self._trace_d), np.array(self._trace_t)
                 self._pending, self._reports = (measured, self._interrupted, d, t), []
             else:  # first frame, restart or counter reset: the open lap is gone
                 self._pending = None
             self._start_lap(f)
         elif self._active(f):  # count dropped packets too, or Wi-Fi loss shortens the lap
-            self._dist += f.speed_ms * (f.packet_id - prev.packet_id) * NOMINAL_PERIOD_S
+            self._dist += f.speed_ms * (f.packet_id - prev.packet_id) * self._period
         if f.paused or f.loading:
             self._interrupted = True
 
-        lap_time = (f.packet_id - self._lap_start_pid) * NOMINAL_PERIOD_S
+        lap_time = (f.packet_id - self._lap_start_pid) * self._period
         if self._active(f):
             self._trace_d.append(self._dist)
             self._trace_t.append(lap_time)
@@ -107,7 +115,7 @@ class LiveState:
             self._delta = lap_time - float(np.interp(self._dist, d, t))
 
         if prev is not None and f.packet_id > prev.packet_id:
-            dt = (f.packet_id - prev.packet_id) * NOMINAL_PERIOD_S
+            dt = (f.packet_id - prev.packet_id) * self._period
             dv = np.array([f.vel_x - prev.vel_x, f.vel_y - prev.vel_y, f.vel_z - prev.vel_z])
             self._accels.append(dv / dt)
             quat = np.array([[f.rot_qx, f.rot_qy, f.rot_qz, f.rot_qw]])
@@ -115,16 +123,33 @@ class LiveState:
             self._g = (float(body @ FORWARD / G), float(body @ RIGHT / G))
         self._frame = f
 
+    def _fit_clock(self, f: TelemetryFrame) -> None:
+        pid0, t0 = self._fit_origin
+        x, y = float(f.packet_id - pid0), f.t_recv - t0
+        fit = self._fit
+        for i, v in enumerate((1.0, x, y, x * y, x * x)):
+            fit[i] += v
+        n, sx, sy, sxy, sxx = fit
+        den = n * sxx - sx * sx
+        if x < MIN_CLOCK_SPAN or den <= 0:
+            return
+        period = (n * sxy - sx * sy) / den
+        if 0.5 * NOMINAL_PERIOD_S < period < 2 * NOMINAL_PERIOD_S:
+            self._period = period
+
     @staticmethod
     def _active(f: TelemetryFrame) -> bool:
         return f.on_track and not f.paused and not f.loading
 
     def _leds(self, f: TelemetryFrame) -> tuple[int, bool]:
+        """LEDs fill from 70 % of the limit up to the game's shift alert (all lit = shift now);
+        the limiter flag (all blinking) is at the rev limit."""
         limit = float(f.rpm_alert_max) if f.rpm_alert_max > 0 else max(self._max_rpm, MIN_REV_LIMIT)
-        start = float(f.rpm_alert_min) if f.rpm_alert_min > 0 else LED_START_FRACTION * limit
-        if limit <= start:
-            return (LED_COUNT if f.rpm >= limit else 0), f.rpm >= limit
-        leds = math.ceil((f.rpm - start) / (limit - start) * LED_COUNT)
+        full = float(f.rpm_alert_min) if 0 < f.rpm_alert_min < limit else limit
+        start = LED_START_FRACTION * limit
+        if full <= start:
+            return (LED_COUNT if f.rpm >= full else 0), f.rpm >= limit
+        leds = math.ceil((f.rpm - start) / (full - start) * LED_COUNT)
         return min(max(leds, 0), LED_COUNT), f.rpm >= limit
 
     def _tyre(self, f: TelemetryFrame, w: str) -> dict[str, Any]:
@@ -176,14 +201,12 @@ class LiveState:
             "throttle": f.throttle,
             "brake": f.brake,
             "lap": f.lap,
-            "current_s": (f.packet_id - self._lap_start_pid) * NOMINAL_PERIOD_S
-            if f.lap >= 1
-            else None,
+            "current_s": (f.packet_id - self._lap_start_pid) * self._period if f.lap >= 1 else None,
             "last_s": self._last_s,
             "best_s": self._best_s,
             "delta_s": self._delta,
             "tyres": {w: self._tyre(f, w) for w in WHEELS},
             "g": {"long": a_long, "lat": a_lat, "pct": pct},
             "envelope": envelope,
-            "t": f.packet_id * NOMINAL_PERIOD_S,
+            "t": f.packet_id * NOMINAL_PERIOD_S,  # only orders the browser history
         }

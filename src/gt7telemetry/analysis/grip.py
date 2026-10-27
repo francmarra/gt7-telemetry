@@ -15,8 +15,9 @@ from gt7telemetry.recorder.writer import FRAMES_FILE
 from gt7telemetry.replay.reader import list_sessions
 
 G = 9.80665
-# Car body axes in GT7's frame (y up). Pinned against real data in tests/test_real_data.py.
-FORWARD = np.array([0.0, 0.0, 1.0])
+# Car body axes in GT7's frame (y up): the car faces -z. Pinned on a real frame in
+# test_grip_dynamics.py; RIGHT = +x was checked on Spa's La Source (a right-hand hairpin).
+FORWARD = np.array([0.0, 0.0, -1.0])
 UP = np.array([0.0, 1.0, 0.0])
 RIGHT = np.cross(FORWARD, UP)
 

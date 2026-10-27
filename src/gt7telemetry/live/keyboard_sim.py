@@ -1,7 +1,7 @@
 """A toy car driven with W/A/S/D, to try the live dashboard without a PS5.
 
 Free 2D plane, kinematic bicycle model, automatic 6-speed gearbox, friction circle; a lap closes
-every LAP_LENGTH_M driven. Frames use GT7's conventions (y up, forward = +z in the car frame).
+every LAP_LENGTH_M driven. Frames use GT7's conventions (y up, the car faces -z in its own frame).
 """
 
 import math
@@ -127,7 +127,8 @@ class KeyboardSim:
             throttle=self._throttle, brake=self._brake,
             pos_x=self._x, pos_y=0.0, pos_z=self._z,
             vel_x=self._v * math.sin(self._psi), vel_y=0.0, vel_z=self._v * math.cos(self._psi),
-            rot_qx=0.0, rot_qy=math.sin(self._psi / 2), rot_qz=0.0, rot_qw=math.cos(self._psi / 2),
+            rot_qx=0.0, rot_qy=math.sin((self._psi + math.pi) / 2),
+            rot_qz=0.0, rot_qw=math.cos((self._psi + math.pi) / 2),
             ang_vel_x=0.0, ang_vel_y=yaw_rate, ang_vel_z=0.0,
             tyre_temp_fl=self._temps[0], tyre_temp_fr=self._temps[1],
             tyre_temp_rl=self._temps[2], tyre_temp_rr=self._temps[3],

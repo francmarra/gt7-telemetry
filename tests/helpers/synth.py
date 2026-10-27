@@ -2,8 +2,8 @@
 
 Track (top view, x/z plane, y up): straight along +z from (0, 0) to (0, S), 180° arc around
 (R, S), straight along -z from (2R, S) to (2R, 0), 180° arc around (R, 0) back to the start.
-The car's body axes are forward = +z and up = +y, so the heading quaternion is a rotation
-about +y by the heading angle psi (forward world direction = (sin psi, 0, cos psi)).
+The car's body axes are GT7's (forward = -z, up = +y), so the quaternion is a rotation about +y
+by psi + pi, which points the body's -z along the heading (sin psi, 0, cos psi).
 """
 
 import math
@@ -77,9 +77,9 @@ def stadium_lap(
             "vel_y": 0.0 * ones,
             "vel_z": speed_ms * np.cos(psi),
             "rot_qx": 0.0 * ones,
-            "rot_qy": np.sin(psi / 2),
+            "rot_qy": np.sin((psi + np.pi) / 2),
             "rot_qz": 0.0 * ones,
-            "rot_qw": np.cos(psi / 2),
+            "rot_qw": np.cos((psi + np.pi) / 2),
             "ang_vel_x": 0.0 * ones,
             "ang_vel_y": speed_ms * k,
             "ang_vel_z": 0.0 * ones,

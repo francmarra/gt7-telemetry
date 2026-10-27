@@ -6,6 +6,7 @@ import pandas as pd
 import pytest
 
 from gt7telemetry.analysis.grip import (
+    FORWARD,
     G,
     add_body_accel,
     add_sideslip,
@@ -94,3 +95,12 @@ def test_understeer_nan_without_steering_or_speed() -> None:  # Review Focus 3 a
         out = add_understeer(add_sideslip(stopped))
     assert out.understeer_idx.iloc[:100].isna().all()
     assert out.sideslip_deg.iloc[:100].isna().all()
+
+
+def test_forward_axis_matches_a_real_gt7_frame() -> None:
+    """Pinned on a real frame (Spa, Gr.3, 2026-10-27): the car's velocity seen in the body frame
+    must point along FORWARD."""
+    vel = np.array([[15.43507, 4.14041, 49.42761]])
+    quat = np.array([[-0.00623, -0.98634, 0.04317, 0.15886]])
+    body = rotate_to_body(vel, quat)[0]
+    assert body @ FORWARD == pytest.approx(51.93861, rel=0.02)

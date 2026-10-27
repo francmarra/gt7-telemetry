@@ -28,13 +28,14 @@ def one(**kw: float | int | bool) -> TelemetryFrame:
     return replace(to_frames(stadium_lap())[0], **kw)  # type: ignore[arg-type]
 
 
-def test_leds_use_packet_rev_alert() -> None:
+def test_leds_fill_up_to_the_shift_alert_and_blink_at_the_limit() -> None:
+    # real GT7 values (Gr.3, Spa): shift alert from 7300, limiter at 8000
     s = make()
-    for rpm, leds in [(6400, 0), (7000, 5), (7500, 10)]:
-        s.update(one(rpm=float(rpm), rpm_alert_min=6500, rpm_alert_max=7500))
+    for rpm, leds, limiter in [(5500, 0, False), (6450, 5, False), (7300, 10, False),
+                               (8000, 10, True)]:  # fmt: skip
+        s.update(one(rpm=float(rpm), rpm_alert_min=7300, rpm_alert_max=8000))
         snap = s.snapshot()
-        assert snap["leds"] == leds
-        assert snap["limiter"] is (rpm >= 7500)
+        assert (snap["leds"], snap["limiter"]) == (leds, limiter), rpm
 
 
 def test_leds_fall_back_to_max_rpm_seen() -> None:
@@ -147,7 +148,7 @@ def test_restart_keeps_best_and_restarts_lap() -> None:
     s = make()
     feed(s, frames)
     best = s.snapshot()["best_s"]
-    restart = to_frames(stadium_lap(lap=1, packet_id0=len(frames)))[:120]
+    restart = to_frames(stadium_lap(lap=1, packet_id0=len(frames), t0=len(frames) / 60))[:120]
     feed(s, restart)
     snap = s.snapshot()
     assert snap["lap"] == 1 and snap["best_s"] == best
@@ -184,3 +185,17 @@ def test_packet_loss_does_not_bias_delta() -> None:
     s = make()
     feed(s, lossy)
     assert s.snapshot()["delta_s"] == pytest.approx(0.0, abs=0.05)
+
+
+def test_lap_times_use_the_real_packet_rate() -> None:
+    """GT7 sends at ~59.94 Hz, not 60: on a 2+ minute lap assuming 60 Hz is off by > 0.1 s."""
+    period = 1 / 59.936
+    df = session(3, speed_ms=6.4)  # ~143 s laps, like Spa
+    df["t_recv"] = df["packet_id"] * period
+    for lap in (2, 3):
+        n = int((df["lap"] == lap - 1).sum())
+        df.loc[df["lap"] == lap, "last_lap_ms"] = round(n * period * 1000)
+    s = make()
+    feed(s, to_frames(df))
+    n1 = int((df["lap"] == 1).sum())
+    assert s.snapshot()["best_s"] == pytest.approx(n1 * period, abs=0.01)

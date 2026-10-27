@@ -36,3 +36,8 @@ def test_extra_bytes_ignored_and_short_or_bad_magic_rejected() -> None:
 def test_frame_columns_match_dataclass() -> None:
     assert tuple(TelemetryFrame.__dataclass_fields__) == FRAME_COLUMNS
     assert FRAME_COLUMNS[:2] == ("packet_id", "t_recv")
+
+
+def test_parses_rev_alert_rpm() -> None:
+    f = parse_packet(build_plain_packet(rpm_alert_min=6500, rpm_alert_max=7800), 0.0)
+    assert f is not None and (f.rpm_alert_min, f.rpm_alert_max) == (6500, 7800)

@@ -20,6 +20,7 @@ _TYRE_TEMP = 0x60
 _PACKET_ID = 0x70
 _LAP, _LAPS_TOTAL = 0x74, 0x76
 _BEST_LAP, _LAST_LAP = 0x78, 0x7C
+_RPM_ALERT_MIN, _RPM_ALERT_MAX = 0x88, 0x8A
 _FLAGS = 0x8E
 _GEAR, _THROTTLE, _BRAKE = 0x90, 0x91, 0x92
 _WHEEL_RPS = 0xA4
@@ -91,4 +92,6 @@ def parse_packet(plain: bytes, t_recv: float) -> TelemetryFrame | None:
         on_track=bool(flags & _FLAG_ON_TRACK),
         paused=bool(flags & _FLAG_PAUSED),
         loading=bool(flags & _FLAG_LOADING),
+        rpm_alert_min=struct.unpack_from("<H", plain, _RPM_ALERT_MIN)[0],
+        rpm_alert_max=struct.unpack_from("<H", plain, _RPM_ALERT_MAX)[0],
     )  # fmt: skip

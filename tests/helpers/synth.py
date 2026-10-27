@@ -12,7 +12,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from gt7telemetry.capture.frame import FRAME_COLUMNS
+from gt7telemetry.capture.frame import FRAME_COLUMNS, TelemetryFrame
 
 TYRE_RADIUS = 0.33
 STEER_GAIN = 3.0  # steering (rad) = STEER_GAIN * curvature (1/m); neutral car
@@ -92,6 +92,8 @@ def stadium_lap(
             "on_track": True,
             "paused": False,
             "loading": False,
+            "rpm_alert_min": 6500,
+            "rpm_alert_max": 7500,
         }
     )
     for w in ("fl", "fr", "rl", "rr"):
@@ -140,3 +142,22 @@ def write_session(
         ),
     )  # fmt: skip
     return path
+
+
+def to_frames(df: pd.DataFrame) -> list[TelemetryFrame]:
+    """Rows of a synthetic frame DataFrame as TelemetryFrame objects (plain Python types)."""
+    cast = {name: f.type for name, f in TelemetryFrame.__dataclass_fields__.items()}
+    out = []
+    for row in df[list(FRAME_COLUMNS)].to_dict("records"):
+        values = {}
+        for name, value in row.items():
+            if cast[name] is bool:
+                values[name] = bool(value)
+            elif cast[name] is int:
+                values[name] = int(value)
+            elif value is None or math.isnan(value):
+                values[name] = None
+            else:
+                values[name] = float(value)
+        out.append(TelemetryFrame(**values))
+    return out

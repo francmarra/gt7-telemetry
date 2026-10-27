@@ -25,6 +25,8 @@ from gt7telemetry.recorder.writer import (
     write_table_atomic,
 )
 
+_ADDED_IN_V2 = ("rpm_alert_min", "rpm_alert_max")
+
 
 def load_frames(session_dir: Path) -> pd.DataFrame:
     """All frames of a session; after a crash, the chunks written so far."""
@@ -34,6 +36,8 @@ def load_frames(session_dir: Path) -> pd.DataFrame:
     else:
         table = read_parts(session_dir / PARTS_DIR)
     df: pd.DataFrame = table.to_pandas()
+    for col in _ADDED_IN_V2:  # sessions recorded before PARSER_VERSION 2 lack these
+        df[col] = df[col].fillna(0).astype("int64")
     return df[list(FRAME_COLUMNS)]
 
 

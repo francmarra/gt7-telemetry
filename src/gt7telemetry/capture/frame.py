@@ -54,6 +54,8 @@ class TelemetryFrame:
     on_track: bool
     paused: bool
     loading: bool
+    rpm_alert_min: int
+    rpm_alert_max: int
 
 
 FRAME_COLUMNS: tuple[str, ...] = tuple(f.name for f in fields(TelemetryFrame))

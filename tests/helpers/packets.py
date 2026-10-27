@@ -32,6 +32,8 @@ _INTS: dict[str, tuple[int, str]] = {
     "throttle": (0x91, "<B"),
     "brake": (0x92, "<B"),
     "car_id": (0x124, "<i"),
+    "rpm_alert_min": (0x88, "<H"),
+    "rpm_alert_max": (0x8A, "<H"),
 }
 _FLAG_BITS: dict[str, int] = {
     "on_track": 0,

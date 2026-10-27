@@ -15,6 +15,7 @@ from gt7telemetry.replay.reader import (
     load_frames,
     reparse_session,
 )
+from tests.helpers import synth
 from tests.helpers.packets import captured
 
 T0 = 1_791_000_000.0
@@ -92,3 +93,20 @@ def test_duplicate_frames_across_parts_are_dropped(tmp_path: Path) -> None:
     (path / "frames.parts" / "part-00003.parquet").write_bytes(parts[0].read_bytes())
     df = load_frames(path)
     assert len(df) == 1200 and df.packet_id.is_unique
+
+
+def test_old_session_without_rev_alert_columns_loads_with_zero(tmp_path: Path) -> None:
+    df = synth.session(1).drop(columns=["rpm_alert_min", "rpm_alert_max"])
+    path = synth.write_session(tmp_path, df)
+    frames = list(iter_frames(path))
+    assert frames and all(f.rpm_alert_min == 0 and f.rpm_alert_max == 0 for f in frames)
+
+
+def test_old_parts_without_rev_alert_columns_load_with_zero(tmp_path: Path) -> None:
+    df = synth.session(1).drop(columns=["rpm_alert_min", "rpm_alert_max"])
+    path = synth.write_session(tmp_path, df)
+    (path / "frames.parts").mkdir()
+    (path / "frames.parquet").rename(path / "frames.parts" / "part-00001.parquet")
+    frames = list(iter_frames(path))
+    assert len(frames) == len(df)
+    assert all(f.rpm_alert_min == 0 and f.rpm_alert_max == 0 for f in frames)

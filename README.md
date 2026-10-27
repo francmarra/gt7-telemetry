@@ -48,6 +48,14 @@ uv run gt7 live --demo <session>     # replay a recorded session as if it were l
 uv run gt7 live --keyboard           # no PS5: drive a toy car with W/A/S/D in the browser
 ```
 
+**Shift lights.** The LEDs fill up to the ideal upshift RPM of the current gear and then all
+turn **fluorescent blue**: shift now. The points are learned per car from your own recorded
+sessions (full throttle, straight line, no wheelspin): every gear drives the same engine, so one
+force-vs-RPM curve is fitted to all of them, and the ideal shift is where the next gear, at the same
+speed, pushes at least as hard. Pass `--bop H|M|L` when recording to keep the BoP versions apart
+(sessions of the same BoP are preferred, then any BoP). Without enough data a gear falls back to the
+game's own shift alert. Known limit: different gear-ratio setups of the same car are not told apart.
+
 While `gt7 live --ps5` is recording, `gt7 app` shows that session as **🔴 LIVE** and refreshes
 it as new laps come in. The keyboard simulator closes a lap every 2 km and is never recorded.
 

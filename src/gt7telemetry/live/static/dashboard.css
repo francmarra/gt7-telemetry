@@ -9,6 +9,7 @@
   --red: #e74c3c;
   --blue: #3498db;
   --grey: #59626b;
+  --shift: #00e5ff;
 }
 
 * { box-sizing: border-box; }
@@ -40,6 +41,7 @@ main.inactive { opacity: 0.4; }
 .led.on.r { background: var(--red); }
 .leds.limiter .led { background: var(--red); animation: blink 0.15s steps(2) infinite; }
 @keyframes blink { 50% { opacity: 0.2; } }
+.leds.shift .led { background: var(--shift); box-shadow: 0 0 12px var(--shift); }
 
 .top { display: grid; grid-template-columns: 1fr 1.1fr 1.3fr; gap: 1.5vw; min-height: 0; }
 .bottom { display: grid; grid-template-columns: 2.2fr 1fr; gap: 1.5vw; min-height: 0; }

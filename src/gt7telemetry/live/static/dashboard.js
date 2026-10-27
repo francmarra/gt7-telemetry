@@ -115,6 +115,7 @@ function render() {
 
   [...leds.children].forEach((led, i) => led.classList.toggle("on", i < s.leds));
   leds.classList.toggle("limiter", s.limiter);
+  leds.classList.toggle("shift", s.shift_now && !s.limiter);
 
   for (const tyre of document.querySelectorAll(".tyre")) {
     const t = s.tyres[tyre.dataset.w];

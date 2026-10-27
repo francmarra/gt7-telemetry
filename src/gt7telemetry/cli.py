@@ -14,6 +14,7 @@ from pathlib import Path
 import numpy as np
 
 from gt7telemetry.analysis.grip import Envelope, load_envelope
+from gt7telemetry.analysis.shift import ShiftPoints, learn_shift_points
 from gt7telemetry.capture.frame import TelemetryFrame
 from gt7telemetry.capture.udp import BIND_PORT, SEND_PORT, Capture
 from gt7telemetry.config import TyreConfig, load_tyre_config
@@ -121,6 +122,16 @@ def _history_envelope(roots: list[Path], car_id: int, track: str) -> Envelope | 
     return load_envelope(roots, car_id, track, None) if matching else None
 
 
+def _shift_line(sp: ShiftPoints) -> str:
+    if not sp.points:
+        return f"shift points: {sp.source} - using the game's alert"
+    parts = [
+        f"{g}->{g + 1} {round(p) if p is not None else 'game alert'}"
+        for g, p in sorted(sp.points.items())
+    ]
+    return f"shift points ({sp.source}): " + " | ".join(parts)
+
+
 def _written(capture: Capture, writer: SessionWriter) -> Iterator[TelemetryFrame]:
     for pkt in capture.packets():
         writer.add(pkt)
@@ -137,6 +148,7 @@ def _live(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
     loss: Callable[[], float]
     if args.ps5:
         track, compound = _track_and_compound(args, parser, cfg)
+        bop = args.bop
         capture = _open_capture(args)
         if capture is None:
             return 1
@@ -153,11 +165,11 @@ def _live(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
         loss = lambda: stats.loss_pct  # noqa: E731
     elif args.demo:
         meta = read_meta(Path(args.demo))
-        track, compound = meta.track, meta.compound or ""
+        track, compound, bop = meta.track, meta.compound or "", meta.bop
         replay = ReplaySource(Path(args.demo))
         source, frames, close, loss = "DEMO", replay, replay.close, lambda: replay.loss_pct
     else:
-        track, compound = KEYBOARD_TRACK, KEYBOARD_COMPOUND
+        track, compound, bop = KEYBOARD_TRACK, KEYBOARD_COMPOUND, None
         sim = KeyboardSim(start_time=time.time())
         source, frames, close, loss = "KEYBOARD", sim, sim.close, lambda: sim.loss_pct
         on_input = sim.set_keys
@@ -167,7 +179,15 @@ def _live(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
             return Envelope(radii_g=np.full(36, GRIP_G), sessions=0)
         return _history_envelope(roots, car_id, track)
 
-    state = LiveState(cfg, compound or None, source, envelope_for)
+    def shift_points_for(car_id: int) -> ShiftPoints:
+        if source == "KEYBOARD":
+            sp = ShiftPoints({}, None, "keyboard simulator")
+        else:
+            sp = learn_shift_points(roots, car_id, bop)
+        print(_shift_line(sp))
+        return sp
+
+    state = LiveState(cfg, compound or None, source, envelope_for, shift_points_for)
     server = LiveServer(args.port, on_input=on_input)
     try:
         server.start()

@@ -9,7 +9,7 @@ from gt7telemetry.live.server import PortInUseError
 from gt7telemetry.recorder.session import read_meta
 from tests.helpers.fake_ps5 import FakePS5, free_port
 from tests.helpers.packets import build_encrypted_packet
-from tests.helpers.synth import session, write_session
+from tests.helpers.synth import accel_run, session, write_session
 
 
 def _record(tmp_path: Path, *extra: str) -> int:
@@ -118,12 +118,13 @@ def test_live_ps5_records_and_publishes(tmp_path: Path, fake_server: type[FakeSe
     with FakePS5(ps5_port, pkts):
         code = main([
             "live", "--ps5", "127.0.0.1", "--duration", "1", "--no-browser",
-            "--track", "spa", "--tyres", "RM", "--sessions-dir", str(tmp_path),
+            "--track", "spa", "--tyres", "RM", "--sessions-dir", str(tmp_path), "--bop", "H",
             "--send-port", str(ps5_port), "--bind-port", str(my_port), "--bind-host", "127.0.0.1",
         ])  # fmt: skip
     assert code == 0
     (session,) = list(tmp_path.iterdir())
     assert (session / "frames.parquet").exists() and read_meta(session).frames == 120
+    assert read_meta(session).bop == "H"
     (srv,) = fake_server.instances
     assert srv.published and srv.published[-1]["source"] == "PS5" and srv.stopped
 
@@ -175,3 +176,26 @@ def test_record_bop_flag(tmp_path: Path) -> None:
 def test_bop_flag_rejects_other_values(tmp_path: Path) -> None:
     with pytest.raises(SystemExit):
         main(["record", "--ps5", "1.2.3.4", "--track", "spa", "--tyres", "RM", "--bop", "X"])
+
+
+def test_live_prints_shift_points(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], fake_server: type[FakeServer]
+) -> None:
+    from dataclasses import replace as dc_replace
+
+    from gt7telemetry.recorder.session import write_meta
+    from tests.test_shift import RATIOS, peaky
+
+    demo = write_session(tmp_path, accel_run(peaky, RATIOS, 8000.0))
+    write_meta(demo, dc_replace(read_meta(demo), bop="M"))
+    assert main(["live", "--demo", str(demo), "--duration", "1", "--no-browser",
+                 "--sessions-dir", str(tmp_path)]) == 0  # fmt: skip
+    out = capsys.readouterr().out
+    assert "shift points (car 3345, BoP M, 1 sessions):" in out and "1->2 " in out
+
+
+def test_live_without_history_prints_no_shift_data(
+    capsys: pytest.CaptureFixture[str], fake_server: type[FakeServer]
+) -> None:
+    assert main(["live", "--keyboard", "--duration", "0.3", "--no-browser"]) == 0
+    assert "using the game's alert" in capsys.readouterr().out

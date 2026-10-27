@@ -11,7 +11,7 @@ from gt7telemetry.app.charts import lap_label
 from gt7telemetry.app.views import corners, lap, stints
 from gt7telemetry.app.views import map as map_view
 from gt7telemetry.config import load_tyre_config
-from gt7telemetry.replay.reader import list_sessions
+from gt7telemetry.replay.reader import is_live, list_sessions
 
 PAGES: dict[str, Callable[[SessionAnalysis, int, list[int]], None]] = {
     "Lap": lap.render,
@@ -27,8 +27,24 @@ def session_roots() -> list[Path]:
 
 
 @st.cache_data(show_spinner="Analysing session...")
-def analyse(session: str, meta_mtime: float, roots: tuple[str, ...]) -> SessionAnalysis:
+def analyse(
+    session: str, meta_mtime: float, sessions_stamp: float, roots: tuple[str, ...]
+) -> SessionAnalysis:
+    """Cached per session state; sessions_stamp changes when any session under the roots does,
+    which can change this session's grip envelope."""
     return analyse_session(Path(session), [Path(r) for r in roots], load_tyre_config())
+
+
+def session_label(path: Path) -> str:
+    return f"🔴 LIVE · {path.name}" if is_live(path) else path.name
+
+
+@st.fragment(run_every=5)
+def follow(meta: Path, seen_mtime: float) -> None:
+    """Rerun the whole app when the live session writes a new chunk (fragments cannot touch
+    the sidebar, so the page itself cannot be the fragment)."""
+    if meta.stat().st_mtime != seen_mtime:
+        st.rerun()
 
 
 def main() -> None:
@@ -39,8 +55,16 @@ def main() -> None:
     if not sessions:
         st.info("No sessions found. Record one with `gt7 record --ps5 <ip>`.")
         return
-    path = st.sidebar.selectbox("Session", sessions, format_func=lambda p: p.name, key="session")
-    a = analyse(str(path), (path / "meta.json").stat().st_mtime, tuple(str(r) for r in roots))
+    path = st.sidebar.selectbox("Session", sessions, format_func=session_label, key="session")
+    meta_mtime = (path / "meta.json").stat().st_mtime
+    if is_live(path):
+        follow(path / "meta.json", meta_mtime)
+    stamp = max((p / "meta.json").stat().st_mtime for p in sessions)
+    try:
+        a = analyse(str(path), meta_mtime, stamp, tuple(str(r) for r in roots))
+    except Exception as exc:  # a half-written live chunk or a broken session must not crash the app
+        st.error(f"Could not analyse this session: {exc}")
+        return
     st.sidebar.caption(
         f"car {a.meta.car_id} · {a.meta.track} · {a.meta.compound or 'compound unknown'}"
         + (" · envelope provisional" if a.envelope.provisional else "")

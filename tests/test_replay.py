@@ -9,6 +9,7 @@ from gt7telemetry.capture.udp import CaptureStats
 from gt7telemetry.recorder.session import read_meta
 from gt7telemetry.recorder.writer import SessionWriter
 from gt7telemetry.replay.reader import (
+    is_live,
     iter_frames,
     iter_raw_frames,
     list_sessions,
@@ -110,3 +111,15 @@ def test_old_parts_without_rev_alert_columns_load_with_zero(tmp_path: Path) -> N
     frames = list(iter_frames(path))
     assert len(frames) == len(df)
     assert all(f.rpm_alert_min == 0 and f.rpm_alert_max == 0 for f in frames)
+
+
+def test_is_live(tmp_path: Path) -> None:
+    done = synth.write_session(tmp_path, synth.session(1), name="done")
+    assert not is_live(done)
+    live = synth.write_session(tmp_path, synth.session(1), name="live")
+    (live / "frames.parts").mkdir()
+    (live / "frames.parquet").rename(live / "frames.parts" / "part-00001.parquet")
+    mtime = (live / "meta.json").stat().st_mtime
+    assert is_live(live)
+    assert is_live(live, now=mtime + 29)
+    assert not is_live(live, now=mtime + 31)  # crashed recording, not live

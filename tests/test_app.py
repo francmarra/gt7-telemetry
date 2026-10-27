@@ -68,3 +68,23 @@ def test_save_stints_writes_manual_origin(sessions_root: Path) -> None:
     saved = save_stints(path, edited)
     assert saved == [Stint(0, 1, "RM", "manual"), Stint(2, 3, "RS", "manual")]
     assert read_meta(path).stints == saved
+
+
+@pytest.mark.parametrize("page", ["Lap", "Corners", "Map", "Stints"])
+def test_live_session_renders(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, page: str) -> None:
+    path = write_session(tmp_path, session(4))
+    (path / "frames.parts").mkdir()
+    (path / "frames.parquet").rename(path / "frames.parts" / "part-00001.parquet")
+    at = run_app(tmp_path, monkeypatch)
+    assert "LIVE" in at.sidebar.selectbox(key="session").options[0]
+    at.sidebar.radio(key="page").set_value(page).run()
+    assert not at.exception, at.exception
+
+
+def test_analysis_failure_shows_error(sessions_root: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    def boom(*args: object) -> None:
+        raise ValueError("boom")
+
+    monkeypatch.setattr("gt7telemetry.analysis.pipeline.analyse_session", boom)
+    at = run_app(sessions_root, monkeypatch)
+    assert any("Could not analyse this session: boom" in e.value for e in at.error)

@@ -1,6 +1,7 @@
 """Read recorded sessions: frames, raw packets, re-parsing and discovery."""
 
 import math
+import time
 from collections.abc import Iterator
 from dataclasses import asdict
 from pathlib import Path
@@ -26,6 +27,7 @@ from gt7telemetry.recorder.writer import (
 )
 
 _ADDED_IN_V2 = ("rpm_alert_min", "rpm_alert_max")
+LIVE_STALE_S = 30.0  # `gt7 live` rewrites meta.json every 2 s chunk
 
 
 def load_frames(session_dir: Path) -> pd.DataFrame:
@@ -86,3 +88,12 @@ def list_sessions(*roots: Path) -> list[Path]:
         p.parent for root in roots if root.is_dir() for p in sorted(root.glob(f"*/{META_FILE}"))
     ]
     return sorted(found, key=lambda p: read_meta(p).started_at, reverse=True)
+
+
+def is_live(session_dir: Path, now: float | None = None) -> bool:
+    """A recording in progress: chunks but no merged file, and meta.json touched recently
+    (an old session in that state is a crashed recording)."""
+    if (session_dir / FRAMES_FILE).exists() or not (session_dir / PARTS_DIR).is_dir():
+        return False
+    now = time.time() if now is None else now
+    return now - (session_dir / META_FILE).stat().st_mtime <= LIVE_STALE_S

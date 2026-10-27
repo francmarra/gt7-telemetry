@@ -35,6 +35,22 @@ The app opens with the sample session in `sample_data/`, which I recorded myself
 `uv run gt7 replay <session>` prints a summary of a session. `--reparse` rebuilds its frames from
 the raw packets after a parser update.
 
+## Live dashboard
+
+`gt7 live` opens a race dashboard in the browser (http://127.0.0.1:8765) that updates about
+30 times a second: shift lights, gear, speed and RPM, lap times and the delta to your best lap,
+tyre temperatures coloured by the compound's window, slip per wheel, a 15-second throttle/brake
+trace and the g-g point over your grip envelope for this car and track.
+
+```bash
+uv run gt7 live --ps5 192.168.1.50   # drive in GT7; the session is recorded as with `gt7 record`
+uv run gt7 live --demo <session>     # replay a recorded session as if it were live
+uv run gt7 live --keyboard           # no PS5: drive a toy car with W/A/S/D in the browser
+```
+
+While `gt7 live --ps5` is recording, `gt7 app` shows that session as **🔴 LIVE** and refreshes
+it as new laps come in. The keyboard simulator closes a lap every 2 km and is never recorded.
+
 ## What it shows
 
 | Page | What you get |
@@ -73,17 +89,19 @@ PS5 ──UDP 33740──▶ capture ──▶ recorder ──▶ sessions/*/fra
                               analysis: laps / tyres / grip (DuckDB/pandas)
                                                      │
                                                 app (Streamlit)
+       live: capture / replay / keyboard sim ──▶ LiveState ──WebSocket──▶ browser dashboard
        replay (reads recorded sessions) ──▶ same frame interface as capture
 ```
 
 | Module | Responsibility |
 |---|---|
 | `capture` | Heartbeat to the PS5, UDP receive, Salsa20 decryption, packet parsing, sequencing. |
-| `recorder` | Writes the session in 10-second chunks (`frames.parquet`, `meta.json`, optional `raw.bin`). |
+| `recorder` | Writes the session in 10-second chunks (2 s under `gt7 live`) (`frames.parquet`, `meta.json`, optional `raw.bin`). |
 | `replay` | Reads sessions back, recovers crashed recordings, re-parses `raw.bin`. |
 | `analysis` | Pure functions on DataFrames: laps, slip and stints, grip and envelope. |
 | `app` | Streamlit UI on top of `analysis`. |
-| `cli` | `gt7 record`, `gt7 replay`, `gt7 app`. |
+| `live` | Live state (pure calculations), keyboard simulator, Starlette/uvicorn server and the dashboard page. |
+| `cli` | `gt7 record`, `gt7 live`, `gt7 replay`, `gt7 app`. |
 
 ## How the protocol works
 
@@ -130,7 +148,7 @@ the community. Thanks to:
 
 ## Roadmap
 
-- **Phase 2:** live view, with frames forwarded from `capture` over a WebSocket to a light page.
+- **Phase 2 (done):** live dashboard (`gt7 live`).
 - **Phase 3 (optional):** an LLM coach working on the computed metrics, evaluated against
   annotated laps.
 

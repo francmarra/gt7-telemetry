@@ -1,20 +1,35 @@
-"""Command line: gt7 record / gt7 replay / gt7 app."""
+"""Command line: gt7 record / gt7 live / gt7 replay / gt7 app."""
 
 import argparse
+import errno
 import re
 import subprocess
 import sys
 import threading
 import time
+import webbrowser
+from collections.abc import Callable, Iterable, Iterator
 from pathlib import Path
 
+import numpy as np
+
+from gt7telemetry.analysis.grip import Envelope, load_envelope
+from gt7telemetry.capture.frame import TelemetryFrame
 from gt7telemetry.capture.udp import BIND_PORT, SEND_PORT, Capture
 from gt7telemetry.config import TyreConfig, load_tyre_config
+from gt7telemetry.live.keyboard_sim import GRIP_G, KeyboardSim
+from gt7telemetry.live.server import LiveServer, PortInUseError
+from gt7telemetry.live.sources import ReplaySource
+from gt7telemetry.live.state import LiveState
 from gt7telemetry.recorder.session import read_meta
-from gt7telemetry.recorder.writer import SessionWriter
-from gt7telemetry.replay.reader import reparse_session
+from gt7telemetry.recorder.writer import FRAMES_FILE, SessionWriter
+from gt7telemetry.replay.reader import list_sessions, reparse_session
 
 PROGRESS_SECONDS = 10.0
+LIVE_CHUNK_SECONDS = 2.0
+PUBLISH_INTERVAL_S = 1 / 30
+KEYBOARD_TRACK, KEYBOARD_COMPOUND = "keyboard-sim", "RM"
+_ADDR_IN_USE = {errno.EADDRINUSE, 10048}  # 10048 = WSAEADDRINUSE on Windows
 
 
 def slugify(text: str) -> str:
@@ -37,18 +52,36 @@ def _ask_compound(cfg: TyreConfig) -> str:
         print(f"unknown compound {compound!r}; known: {choices}")
 
 
-def _record(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
-    cfg = load_tyre_config()
+def _track_and_compound(
+    args: argparse.Namespace, parser: argparse.ArgumentParser, cfg: TyreConfig
+) -> tuple[str, str]:
     if args.tyres is not None and args.tyres.upper() not in cfg.windows:
         parser.error(f"unknown compound {args.tyres!r}; known: {'/'.join(cfg.windows)}")
     track = slugify(args.track) if args.track else _ask_track()
     compound = args.tyres.upper() if args.tyres else _ask_compound(cfg)
+    return track, compound
 
+
+def _open_capture(args: argparse.Namespace) -> Capture | None:
+    """The UDP capture, or None (message printed) when its port is taken."""
+    try:
+        return Capture(
+            args.ps5, send_port=args.send_port, bind_port=args.bind_port, bind_host=args.bind_host
+        )
+    except OSError as exc:
+        if exc.errno not in _ADDR_IN_USE and getattr(exc, "winerror", None) not in _ADDR_IN_USE:
+            raise
+        print(PortInUseError(args.bind_port), file=sys.stderr)
+        return None
+
+
+def _record(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
+    track, compound = _track_and_compound(args, parser, load_tyre_config())
+    capture = _open_capture(args)
+    if capture is None:
+        return 1
     writer = SessionWriter(
         Path(args.sessions_dir), track=track, compound=compound, keep_raw=not args.no_raw
-    )
-    capture = Capture(
-        args.ps5, send_port=args.send_port, bind_port=args.bind_port, bind_host=args.bind_host
     )
     timer = threading.Timer(args.duration, capture.close) if args.duration else None
     if timer is not None:
@@ -73,6 +106,97 @@ def _record(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
     return 0
 
 
+def _history_envelope(roots: list[Path], car_id: int, track: str) -> Envelope | None:
+    """Envelope from earlier completed sessions of this car and track, None if there are none."""
+    matching = [
+        p
+        for p in list_sessions(*roots)
+        if (p / FRAMES_FILE).exists() and (m := read_meta(p)).car_id == car_id and m.track == track
+    ]
+    # shortcut: loaded synchronously on the first frame; move to a thread if the stall shows
+    return load_envelope(roots, car_id, track, None) if matching else None
+
+
+def _written(capture: Capture, writer: SessionWriter) -> Iterator[TelemetryFrame]:
+    for pkt in capture.packets():
+        writer.add(pkt)
+        yield pkt.frame
+
+
+def _live(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
+    cfg = load_tyre_config()
+    roots = [Path(args.sessions_dir), Path("sample_data")]
+    capture: Capture | None = None
+    writer: SessionWriter | None = None
+    on_input: Callable[[dict[str, bool]], None] | None = None
+    frames: Iterable[TelemetryFrame]
+    loss: Callable[[], float]
+    if args.ps5:
+        track, compound = _track_and_compound(args, parser, cfg)
+        capture = _open_capture(args)
+        if capture is None:
+            return 1
+        writer = SessionWriter(
+            Path(args.sessions_dir),
+            track=track,
+            compound=compound,
+            keep_raw=not args.no_raw,
+            chunk_seconds=LIVE_CHUNK_SECONDS,
+        )
+        stats = capture.stats
+        source, frames, close = "PS5", _written(capture, writer), capture.close
+        loss = lambda: stats.loss_pct  # noqa: E731
+    elif args.demo:
+        meta = read_meta(Path(args.demo))
+        track, compound = meta.track, meta.compound or ""
+        replay = ReplaySource(Path(args.demo))
+        source, frames, close, loss = "DEMO", replay, replay.close, lambda: replay.loss_pct
+    else:
+        track, compound = KEYBOARD_TRACK, KEYBOARD_COMPOUND
+        sim = KeyboardSim(start_time=time.time())
+        source, frames, close, loss = "KEYBOARD", sim, sim.close, lambda: sim.loss_pct
+        on_input = sim.set_keys
+
+    def envelope_for(car_id: int) -> Envelope | None:
+        if source == "KEYBOARD":
+            return Envelope(radii_g=np.full(36, GRIP_G), sessions=0)
+        return _history_envelope(roots, car_id, track)
+
+    state = LiveState(cfg, compound or None, source, envelope_for)
+    server = LiveServer(args.port, on_input=on_input)
+    try:
+        server.start()
+    except PortInUseError as exc:
+        print(exc, file=sys.stderr)
+        close()
+        return 1
+    if not args.no_browser:
+        webbrowser.open(server.url)
+    print(f"live dashboard at {server.url} ({source}); Ctrl+C to stop")
+    timer = threading.Timer(args.duration, close) if args.duration else None
+    if timer is not None:
+        timer.start()
+    last_publish = 0.0
+    try:
+        for frame in frames:
+            state.update(frame)
+            now = time.monotonic()
+            if now - last_publish >= PUBLISH_INTERVAL_S:
+                server.publish(state.snapshot(loss()))
+                last_publish = now
+    except KeyboardInterrupt:
+        pass
+    finally:
+        if timer is not None:
+            timer.cancel()
+        server.stop()
+        close()
+        path = writer.close(capture.stats) if writer is not None and capture is not None else None
+    if writer is not None:
+        print(f"session saved to {path}" if path else "no packets received, nothing saved")
+    return 0
+
+
 def _replay(args: argparse.Namespace) -> int:
     session = Path(args.session)
     if args.reparse:
@@ -90,20 +214,33 @@ def _app() -> int:
     return subprocess.call([sys.executable, "-m", "streamlit", "run", str(script)])
 
 
+def _add_session_args(p: argparse.ArgumentParser) -> None:
+    p.add_argument("--track", help="track name (asked if omitted)")
+    p.add_argument("--tyres", help="tyre compound, e.g. RM (asked if omitted)")
+    p.add_argument("--sessions-dir", default="sessions")
+    p.add_argument("--no-raw", action="store_true", help="do not keep raw.bin")
+    p.add_argument("--duration", type=float, help="stop after this many seconds")
+    p.add_argument("--send-port", type=int, default=SEND_PORT, help=argparse.SUPPRESS)
+    p.add_argument("--bind-port", type=int, default=BIND_PORT, help=argparse.SUPPRESS)
+    p.add_argument("--bind-host", default="0.0.0.0", help=argparse.SUPPRESS)
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="gt7", description="GT7 tyre-focused telemetry")
     sub = parser.add_subparsers(dest="command", required=True)
 
     rec = sub.add_parser("record", help="record a session from the PS5")
     rec.add_argument("--ps5", required=True, help="PS5 IP address")
-    rec.add_argument("--track", help="track name (asked if omitted)")
-    rec.add_argument("--tyres", help="tyre compound, e.g. RM (asked if omitted)")
-    rec.add_argument("--sessions-dir", default="sessions")
-    rec.add_argument("--no-raw", action="store_true", help="do not keep raw.bin")
-    rec.add_argument("--duration", type=float, help="stop after this many seconds")
-    rec.add_argument("--send-port", type=int, default=SEND_PORT, help=argparse.SUPPRESS)
-    rec.add_argument("--bind-port", type=int, default=BIND_PORT, help=argparse.SUPPRESS)
-    rec.add_argument("--bind-host", default="0.0.0.0", help=argparse.SUPPRESS)
+    _add_session_args(rec)
+
+    live = sub.add_parser("live", help="live dashboard in the browser")
+    src = live.add_mutually_exclusive_group(required=True)
+    src.add_argument("--ps5", help="PS5 IP address (also records the session)")
+    src.add_argument("--demo", metavar="SESSION", help="replay a recorded session as if live")
+    src.add_argument("--keyboard", action="store_true", help="drive a toy car with W/A/S/D")
+    _add_session_args(live)
+    live.add_argument("--port", type=int, default=8765, help="dashboard port")
+    live.add_argument("--no-browser", action="store_true", help="do not open the browser")
 
     rep = sub.add_parser("replay", help="summarise (and optionally re-parse) a session")
     rep.add_argument("session")
@@ -118,6 +255,8 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     if args.command == "record":
         return _record(args, parser)
+    if args.command == "live":
+        return _live(args, parser)
     if args.command == "app":
         return _app()
     return _replay(args)

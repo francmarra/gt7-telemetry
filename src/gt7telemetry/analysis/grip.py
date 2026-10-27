@@ -190,11 +190,11 @@ def load_envelope(
     roots: Sequence[Path],
     car_id: int,
     track: str,
-    current: tuple[pd.DataFrame, pd.DataFrame],
+    current: tuple[pd.DataFrame, pd.DataFrame] | None,
     current_dir: Path | None = None,
 ) -> Envelope:
-    """Envelope for this car and track from the current session plus every matching session
-    found under `roots` (read in one DuckDB query)."""
+    """Envelope for this car and track from the current session (if any) plus every matching
+    session found under `roots` (read in one DuckDB query)."""
     others = [
         p
         for p in list_sessions(*roots)
@@ -203,7 +203,7 @@ def load_envelope(
         and (m := read_meta(p)).car_id == car_id
         and m.track == track
     ]
-    points = [envelope_points(*current)]
+    points = [] if current is None else [envelope_points(*current)]
     if others:
         files = [(p / FRAMES_FILE).as_posix() for p in others]
         cols = ", ".join(_ENVELOPE_COLUMNS)
@@ -218,5 +218,7 @@ def load_envelope(
             )
     allpts = pd.concat(points, ignore_index=True)
     return build_envelope(
-        allpts["a_long_g"].to_numpy(), allpts["a_lat_g"].to_numpy(), sessions=1 + len(others)
+        allpts["a_long_g"].to_numpy(),
+        allpts["a_lat_g"].to_numpy(),
+        sessions=(current is not None) + len(others),
     )

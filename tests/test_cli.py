@@ -1,12 +1,15 @@
+import socket
 from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
 
 from gt7telemetry.cli import main, slugify
+from gt7telemetry.live.server import PortInUseError
 from gt7telemetry.recorder.session import read_meta
 from tests.helpers.fake_ps5 import FakePS5, free_port
 from tests.helpers.packets import build_encrypted_packet
+from tests.helpers.synth import session, write_session
 
 
 def _record(tmp_path: Path, *extra: str) -> int:
@@ -71,3 +74,94 @@ def test_app_launches_streamlit(monkeypatch: pytest.MonkeyPatch) -> None:
     (cmd,) = calls
     assert cmd[1:4] == ["-m", "streamlit", "run"]
     assert Path(cmd[4]).name == "main.py" and Path(cmd[4]).exists()
+
+
+class FakeServer:
+    instances: list["FakeServer"] = []
+    fail = False
+
+    def __init__(self, port: int = 8765, host: str = "127.0.0.1", on_input: object = None) -> None:
+        self.port, self.on_input = port, on_input
+        self.url = f"http://{host}:{port}/"
+        self.published: list[dict[str, object]] = []
+        self.stopped = False
+        FakeServer.instances.append(self)
+
+    def start(self) -> None:
+        if FakeServer.fail:
+            raise PortInUseError(self.port)
+
+    def publish(self, snapshot: dict[str, object]) -> None:
+        self.published.append(snapshot)
+
+    def stop(self) -> None:
+        self.stopped = True
+
+
+@pytest.fixture
+def fake_server(monkeypatch: pytest.MonkeyPatch) -> type[FakeServer]:
+    FakeServer.instances, FakeServer.fail = [], False
+    monkeypatch.setattr("gt7telemetry.cli.LiveServer", FakeServer)
+    return FakeServer
+
+
+def test_live_parser_sources_are_mutually_exclusive() -> None:
+    with pytest.raises(SystemExit):
+        main(["live", "--ps5", "1.2.3.4", "--keyboard"])
+    with pytest.raises(SystemExit):
+        main(["live"])
+
+
+def test_live_ps5_records_and_publishes(tmp_path: Path, fake_server: type[FakeServer]) -> None:
+    ps5_port, my_port = free_port(), free_port()
+    pkts = [build_encrypted_packet(packet_id=i, iv1=i, lap=1, car_id=3345) for i in range(120)]
+    with FakePS5(ps5_port, pkts):
+        code = main([
+            "live", "--ps5", "127.0.0.1", "--duration", "1", "--no-browser",
+            "--track", "spa", "--tyres", "RM", "--sessions-dir", str(tmp_path),
+            "--send-port", str(ps5_port), "--bind-port", str(my_port), "--bind-host", "127.0.0.1",
+        ])  # fmt: skip
+    assert code == 0
+    (session,) = list(tmp_path.iterdir())
+    assert (session / "frames.parquet").exists() and read_meta(session).frames == 120
+    (srv,) = fake_server.instances
+    assert srv.published and srv.published[-1]["source"] == "PS5" and srv.stopped
+
+
+def test_live_demo_does_not_record(tmp_path: Path, fake_server: type[FakeServer]) -> None:
+    demo = write_session(tmp_path / "src", session(1))
+    out = tmp_path / "out"
+    assert main(["live", "--demo", str(demo), "--duration", "0.5", "--no-browser",
+                 "--sessions-dir", str(out)]) == 0  # fmt: skip
+    (srv,) = fake_server.instances
+    assert srv.published and srv.published[-1]["source"] == "DEMO"
+    assert not out.exists() or not any(out.iterdir())
+
+
+def test_live_keyboard_does_not_record(tmp_path: Path, fake_server: type[FakeServer]) -> None:
+    out = tmp_path / "out"
+    assert main(["live", "--keyboard", "--duration", "0.5", "--no-browser",
+                 "--sessions-dir", str(out)]) == 0  # fmt: skip
+    (srv,) = fake_server.instances
+    assert srv.published and srv.published[-1]["source"] == "KEYBOARD"
+    assert srv.on_input is not None
+    assert not out.exists()
+
+
+def test_record_port_in_use(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+        s.bind(("127.0.0.1", 0))
+        port = s.getsockname()[1]
+        code = main(["record", "--ps5", "127.0.0.1", "--track", "spa", "--tyres", "RM",
+                     "--sessions-dir", str(tmp_path), "--bind-port", str(port),
+                     "--bind-host", "127.0.0.1"])  # fmt: skip
+    err = capsys.readouterr().err
+    assert code == 1 and f"port {port} is in use" in err and "Traceback" not in err
+
+
+def test_live_port_in_use(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], fake_server: type[FakeServer]
+) -> None:
+    fake_server.fail = True
+    assert main(["live", "--keyboard", "--no-browser", "--port", "8765"]) == 1
+    assert "port 8765 is in use" in capsys.readouterr().err

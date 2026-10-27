@@ -101,3 +101,10 @@ def test_tiny_or_missing_sectors_never_divide_by_zero() -> None:
         empty = build_envelope(np.array([]), np.array([]), sessions=1)
         g = empty.limit_fraction(np.array([0.5]), np.array([0.0]))
     assert np.isfinite(f).all() and np.isnan(g).all()
+
+
+def test_load_envelope_without_current_session(tmp_path: Path) -> None:
+    write_synth(tmp_path, "a", 40.0, 3345, "spa")
+    env = load_envelope([tmp_path], 3345, "spa", current=None)
+    assert env.sessions == 1
+    assert np.nanmax(env.radii_g) == pytest.approx(40**2 / 50 / G, rel=0.05)

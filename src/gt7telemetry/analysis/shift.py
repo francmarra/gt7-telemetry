@@ -105,6 +105,13 @@ def fit_samples(s: pd.DataFrame) -> EngineFit | None:
     w = (rpm - nodes[j]) / NODE_RPM
     support = np.bincount(j, minlength=len(nodes)) + np.bincount(j + 1, minlength=len(nodes))
     keep = support >= MIN_NODE_SAMPLES
+    # only the contiguous run of dense nodes with the most samples: a detached block (slow-corner
+    # exits in 1st) cannot inform a shift point and made the system rank-deficient on real data
+    dense = np.flatnonzero(keep)
+    runs = np.split(dense, np.flatnonzero(np.diff(dense) > 1) + 1)
+    main = max(runs, key=lambda r: int(support[r].sum()))
+    keep = np.zeros(len(nodes), dtype=bool)
+    keep[main] = True
     rows = keep[j] & keep[j + 1]  # a sample touching a sparse node would bias its neighbour
     touched = np.zeros(len(nodes), dtype=bool)
     touched[j[rows]] = touched[j[rows] + 1] = True

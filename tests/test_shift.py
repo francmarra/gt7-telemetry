@@ -185,3 +185,16 @@ def test_top_gear_is_the_highest_gear_driven(tmp_path: Path) -> None:
     df.loc[df["gear"] == 4, "throttle"] = 0.5  # never full throttle in 4th: no samples there
     _store(tmp_path, "s", df, None, "2026-10-01T10:00:00")
     assert learn_shift_points([tmp_path], 1, None).top_gear == 4
+
+
+def test_detached_low_rpm_block_is_left_out() -> None:
+    """Slow-corner exits in 1st give a block of rpm nodes cut off from the shift range; with
+    real data it made the least squares rank-deficient and voided the whole car."""
+    main = useful_samples(accel_run(peaky, RATIOS, LIMIT), SPIN)
+    rpm = np.linspace(1010.0, 1740.0, 120)
+    block = pd.DataFrame({"gear": 1, "rpm": rpm, "speed_ms": rpm / RATIOS[1], "a_ms2": 6.0})
+    fit = fit_samples(pd.concat([main, block], ignore_index=True))
+    assert fit is not None
+    low = fit.rpm_nodes < 1800
+    assert np.isnan(fit.force[low]).all()
+    assert shift_points(fit, LIMIT)[1] == pytest.approx(truth(peaky, RATIOS)[1], abs=50)

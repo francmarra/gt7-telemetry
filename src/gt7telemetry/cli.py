@@ -2,6 +2,7 @@
 
 import argparse
 import errno
+import json
 import re
 import subprocess
 import sys
@@ -9,10 +10,12 @@ import threading
 import time
 import webbrowser
 from collections.abc import Callable, Iterable, Iterator
+from datetime import date
 from pathlib import Path
 
 import numpy as np
 
+from gt7telemetry.analysis.export import build_measurements
 from gt7telemetry.analysis.grip import Envelope, load_envelope
 from gt7telemetry.analysis.shift import ShiftPoints, learn_shift_points
 from gt7telemetry.capture.frame import TelemetryFrame
@@ -258,6 +261,20 @@ def _app() -> int:
     return subprocess.call([sys.executable, "-m", "streamlit", "run", str(script)])
 
 
+def _export_measurements(args: argparse.Namespace) -> int:
+    out = Path(args.out)
+    if not out.parent.is_dir():
+        print(f"folder not found: {out.parent}", file=sys.stderr)
+        return 1
+    data, skipped = build_measurements([Path(args.sessions_dir)], date.today())
+    for path, reason in skipped:
+        print(f"skipped {path.name}: {reason}", file=sys.stderr)
+    out.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8", newline="\n")
+    used = sum(e["sessions"] for e in data["entries"])
+    print(f"{len(data['entries'])} entries from {used} sessions")
+    return 0
+
+
 def _add_session_args(p: argparse.ArgumentParser) -> None:
     p.add_argument("--track", help="track name (asked if omitted)")
     p.add_argument("--tyres", help="tyre compound, e.g. RM (asked if omitted)")
@@ -300,6 +317,12 @@ def build_parser() -> argparse.ArgumentParser:
     rep.add_argument("--reparse", action="store_true", help="rebuild frames from raw.bin")
 
     sub.add_parser("app", help="open the analysis app (Streamlit)")
+
+    exp = sub.add_parser("export-measurements", help="measured fuel and grip -> measured.json")
+    exp.add_argument("--sessions-dir", default="sessions")
+    exp.add_argument(
+        "--out", required=True, help="output file, e.g. ../bop-radar/data/measured.json"
+    )
     return parser
 
 
@@ -312,4 +335,6 @@ def main(argv: list[str] | None = None) -> int:
         return _live(args, parser)
     if args.command == "app":
         return _app()
+    if args.command == "export-measurements":
+        return _export_measurements(args)
     return _replay(args)

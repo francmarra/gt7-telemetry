@@ -97,6 +97,18 @@ tyre forces**, and no pit-lane flag or track name. So:
 - **Pit stops are inferred** from a refuel or a sudden drop of all four tyre temperatures. You
   can correct them in the Stints page.
 
+## Export to bop-radar
+
+`gt7 export-measurements --out ../bop-radar/data/measured.json` writes measured fuel use
+(% of the tank per lap and per km) and a grip-loss indicator (% per lap, from the g-g envelope
+of each lap in the first stint) for each car, track and compound. The file format is
+`schema: 1`, and bop-radar shows these values on the car page.
+
+Only sessions recorded with fuel and wear at x1 are used (`--fuel-mult 1 --wear-mult 1`, or
+answer the prompt), with at most 1 % packet loss and at least 5 clean laps. Skipped sessions are
+listed with the reason. How to record useful sessions: `docs/telemetry-protocol.md` in
+[bop-radar](https://github.com/francmarra/bop-radar).
+
 ## Architecture
 
 ```

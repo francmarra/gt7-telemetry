@@ -119,6 +119,21 @@ def session(laps: int, t0: float = 0.0, first_lap: int = 1, **kw: float) -> pd.D
     return pd.concat(out, ignore_index=True)
 
 
+def session_with(speeds_ms: list[float], fuel_pct_per_lap: float) -> pd.DataFrame:
+    """One stadium lap per speed (lap times follow), with fuel falling linearly with distance
+    by `fuel_pct_per_lap` of the tank per lap, starting full."""
+    out, t, pid, last = [], 0.0, 0, -1
+    for n, speed in enumerate(speeds_ms):
+        lap = stadium_lap(speed_ms=speed, lap=1 + n, t0=t, packet_id0=pid, last_lap_ms=last)
+        frac = np.arange(len(lap)) / len(lap)
+        lap["fuel"] = 100.0 - fuel_pct_per_lap * (n + frac)
+        out.append(lap)
+        last = round(len(lap) / 60 * 1000)
+        t += len(lap) / 60
+        pid += len(lap)
+    return pd.concat(out, ignore_index=True)
+
+
 def write_session(
     root: Path,
     df: pd.DataFrame,
@@ -126,6 +141,8 @@ def write_session(
     track: str = "spa",
     compound: str | None = "RM",
     started_at: str = "2026-10-10T12:00:00",
+    fuel_mult: float | None = None,
+    wear_mult: float | None = None,
 ) -> Path:
     """Write a synthetic frame DataFrame as a recorded session directory."""
     from gt7telemetry import PARSER_VERSION
@@ -139,7 +156,7 @@ def write_session(
         SessionMeta(
             car_id=int(df["car_id"].iloc[0]) if len(df) else None, track=track,
             compound=compound, started_at=started_at, parser_version=PARSER_VERSION,
-            frames=len(df), incomplete=False,
+            frames=len(df), incomplete=False, fuel_mult=fuel_mult, wear_mult=wear_mult,
         ),
     )  # fmt: skip
     return path

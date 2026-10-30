@@ -261,14 +261,30 @@ def _app() -> int:
     return subprocess.call([sys.executable, "-m", "streamlit", "run", str(script)])
 
 
+def _has_entries(path: Path) -> bool:
+    try:
+        return bool(json.loads(path.read_text(encoding="utf-8")).get("entries"))
+    except (OSError, ValueError, AttributeError):
+        return False
+
+
 def _export_measurements(args: argparse.Namespace) -> int:
     out = Path(args.out)
     if not out.parent.is_dir():
         print(f"folder not found: {out.parent}", file=sys.stderr)
         return 1
-    data, skipped = build_measurements([Path(args.sessions_dir)], date.today())
+    sessions = Path(args.sessions_dir)
+    if not sessions.is_dir():
+        print(f"sessions folder not found: {sessions}", file=sys.stderr)
+        return 1
+    data, skipped = build_measurements([sessions], date.today())
     for path, reason in skipped:
         print(f"skipped {path.name}: {reason}", file=sys.stderr)
+    if not data["entries"] and _has_entries(out) and not args.force:
+        print(
+            f"no entries: {out} already has measurements; use --force to empty it", file=sys.stderr
+        )
+        return 1
     out.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8", newline="\n")
     used = sum(e["sessions"] for e in data["entries"])
     print(f"{len(data['entries'])} entries from {used} sessions")
@@ -322,6 +338,9 @@ def build_parser() -> argparse.ArgumentParser:
     exp.add_argument("--sessions-dir", default="sessions")
     exp.add_argument(
         "--out", required=True, help="output file, e.g. ../bop-radar/data/measured.json"
+    )
+    exp.add_argument(
+        "--force", action="store_true", help="write even if it empties a file with entries"
     )
     return parser
 

@@ -92,3 +92,22 @@ def test_cli_writes_file(tmp_path: Path) -> None:
 def test_cli_fails_when_out_folder_is_missing(tmp_path: Path) -> None:
     out = tmp_path / "nope" / "measured.json"
     assert main(["export-measurements", "--sessions-dir", str(tmp_path), "--out", str(out)]) == 1
+
+
+def test_cli_refuses_a_missing_sessions_folder(tmp_path: Path) -> None:
+    out = tmp_path / "measured.json"
+    out.write_text("keep", encoding="utf-8")
+    code = main(
+        ["export-measurements", "--sessions-dir", str(tmp_path / "nope"), "--out", str(out)]
+    )
+    assert code == 1 and out.read_text(encoding="utf-8") == "keep"
+
+
+def test_cli_does_not_empty_a_file_with_entries(tmp_path: Path) -> None:
+    out = tmp_path / "measured.json"
+    out.write_text(json.dumps({"schema": 1, "entries": [{"gt7_id": 1}]}), encoding="utf-8")
+    before = out.read_text(encoding="utf-8")
+    args = ["export-measurements", "--sessions-dir", str(tmp_path), "--out", str(out)]
+    assert main(args) == 1 and out.read_text(encoding="utf-8") == before
+    assert main([*args, "--force"]) == 0
+    assert json.loads(out.read_text(encoding="utf-8"))["entries"] == []

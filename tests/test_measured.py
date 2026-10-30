@@ -85,3 +85,21 @@ def test_measure_session_skips_wrong_multipliers(
 def test_measure_session_needs_five_clean_laps(tmp_path: Path) -> None:
     got = measure_session(_write(tmp_path, session_with([40.0] * 4, 2.0), fuel_mult=1, wear_mult=1))
     assert isinstance(got, str) and "clean laps" in got
+
+
+def test_manual_stints_override_detection() -> None:
+    from gt7telemetry.recorder.session import Stint
+
+    frames = add_distance(add_lap_ids(session_with([40.0] * 8, 2.0)))  # lap n has lap_id n - 1
+    manual = [Stint(0, 3, "RS", "manual"), Stint(4, 7, None, "manual")]
+    m = lap_measures(frames, manual)
+    assert set(m.loc[m["stint"] == 1, "lap"]) == {1, 2, 3, 4}
+    assert 5 not in set(m["lap"])  # out-lap of the second manual stint
+    assert set(m.loc[m["stint"] == 2, "lap"]) == {6, 7}
+
+
+def test_zero_fuel_capacity_is_not_a_measure(tmp_path: Path) -> None:
+    df = session_with([40.0] * 8, 2.0)
+    df["fuel_capacity"] = 0.0
+    got = measure_session(_write(tmp_path, df, fuel_mult=1, wear_mult=1))
+    assert isinstance(got, str) and "no fuel use" in got

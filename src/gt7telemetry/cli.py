@@ -53,14 +53,28 @@ def _ask_compound(cfg: TyreConfig) -> str:
         print(f"unknown compound {compound!r}; known: {choices}")
 
 
-def _track_and_compound(
+def _ask_mult(label: str) -> float:
+    while True:
+        answer = input(f"{label} multiplier? (e.g. 1) ").strip().replace(",", ".")
+        try:
+            value = float(answer)
+        except ValueError:
+            value = -1.0
+        if value >= 0:
+            return value
+        print(f"not a multiplier: {answer!r}")
+
+
+def _session_inputs(
     args: argparse.Namespace, parser: argparse.ArgumentParser, cfg: TyreConfig
-) -> tuple[str, str]:
+) -> tuple[str, str, float, float]:
     if args.tyres is not None and args.tyres.upper() not in cfg.windows:
         parser.error(f"unknown compound {args.tyres!r}; known: {'/'.join(cfg.windows)}")
     track = slugify(args.track) if args.track else _ask_track()
     compound = args.tyres.upper() if args.tyres else _ask_compound(cfg)
-    return track, compound
+    fuel = args.fuel_mult if args.fuel_mult is not None else _ask_mult("Fuel")
+    wear = args.wear_mult if args.wear_mult is not None else _ask_mult("Tyre wear")
+    return track, compound, fuel, wear
 
 
 def _open_capture(args: argparse.Namespace) -> Capture | None:
@@ -77,7 +91,7 @@ def _open_capture(args: argparse.Namespace) -> Capture | None:
 
 
 def _record(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
-    track, compound = _track_and_compound(args, parser, load_tyre_config())
+    track, compound, fuel_mult, wear_mult = _session_inputs(args, parser, load_tyre_config())
     capture = _open_capture(args)
     if capture is None:
         return 1
@@ -86,6 +100,8 @@ def _record(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
         track=track,
         compound=compound,
         bop=args.bop,
+        fuel_mult=fuel_mult,
+        wear_mult=wear_mult,
         keep_raw=not args.no_raw,
     )
     timer = threading.Timer(args.duration, capture.close) if args.duration else None
@@ -147,7 +163,7 @@ def _live(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
     frames: Iterable[TelemetryFrame]
     loss: Callable[[], float]
     if args.ps5:
-        track, compound = _track_and_compound(args, parser, cfg)
+        track, compound, fuel_mult, wear_mult = _session_inputs(args, parser, cfg)
         bop = args.bop
         capture = _open_capture(args)
         if capture is None:
@@ -157,6 +173,8 @@ def _live(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
             track=track,
             compound=compound,
             bop=args.bop,
+            fuel_mult=fuel_mult,
+            wear_mult=wear_mult,
             keep_raw=not args.no_raw,
             chunk_seconds=LIVE_CHUNK_SECONDS,
         )
@@ -244,6 +262,8 @@ def _add_session_args(p: argparse.ArgumentParser) -> None:
     p.add_argument("--track", help="track name (asked if omitted)")
     p.add_argument("--tyres", help="tyre compound, e.g. RM (asked if omitted)")
     p.add_argument("--bop", type=str.upper, choices=["H", "M", "L"], help="BoP version (H/M/L)")
+    p.add_argument("--fuel-mult", type=float, help="race fuel multiplier (asked if omitted)")
+    p.add_argument("--wear-mult", type=float, help="race tyre wear multiplier (asked if omitted)")
     p.add_argument("--sessions-dir", default="sessions")
     p.add_argument("--no-raw", action="store_true", help="do not keep raw.bin")
     p.add_argument("--duration", type=float, help="stop after this many seconds")

@@ -71,6 +71,8 @@ class SessionWriter:
         track: str,
         compound: str | None,
         bop: str | None = None,
+        fuel_mult: float | None = None,
+        wear_mult: float | None = None,
         heartbeat: bytes = b"~",
         keep_raw: bool = True,
         chunk_seconds: float = 10.0,
@@ -83,6 +85,8 @@ class SessionWriter:
         self._track = track
         self._compound = compound
         self._bop = bop
+        self._fuel_mult = fuel_mult
+        self._wear_mult = wear_mult
         self._heartbeat = heartbeat.decode("ascii")
         self._buffer: list[TelemetryFrame] = []
         self._chunk_start = 0.0
@@ -109,6 +113,8 @@ class SessionWriter:
             parser_version=PARSER_VERSION,
             heartbeat=self._heartbeat,
             bop=self._bop,
+            fuel_mult=self._fuel_mult,
+            wear_mult=self._wear_mult,
         )
         if self._keep_raw:
             self._raw = (path / RAW_FILE).open("ab")

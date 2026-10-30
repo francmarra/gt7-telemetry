@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 
-from gt7telemetry.cli import main, slugify
+from gt7telemetry.cli import _ask_mult, build_parser, main, slugify
 from gt7telemetry.live.server import PortInUseError
 from gt7telemetry.recorder.session import read_meta
 from tests.helpers.fake_ps5 import FakePS5, free_port
@@ -19,7 +19,8 @@ def _record(tmp_path: Path, *extra: str) -> int:
         return main([
             "record", "--ps5", "127.0.0.1", "--duration", "1",
             "--sessions-dir", str(tmp_path), "--send-port", str(ps5_port),
-            "--bind-port", str(my_port), "--bind-host", "127.0.0.1", *extra,
+            "--bind-port", str(my_port), "--bind-host", "127.0.0.1",
+            "--fuel-mult", "1", "--wear-mult", "1", *extra,
         ])  # fmt: skip
 
 
@@ -119,6 +120,7 @@ def test_live_ps5_records_and_publishes(tmp_path: Path, fake_server: type[FakeSe
         code = main([
             "live", "--ps5", "127.0.0.1", "--duration", "1", "--no-browser",
             "--track", "spa", "--tyres", "RM", "--sessions-dir", str(tmp_path), "--bop", "H",
+            "--fuel-mult", "1", "--wear-mult", "1",
             "--send-port", str(ps5_port), "--bind-port", str(my_port), "--bind-host", "127.0.0.1",
         ])  # fmt: skip
     assert code == 0
@@ -154,6 +156,7 @@ def test_record_port_in_use(tmp_path: Path, capsys: pytest.CaptureFixture[str]) 
         s.bind(("127.0.0.1", 0))
         port = s.getsockname()[1]
         code = main(["record", "--ps5", "127.0.0.1", "--track", "spa", "--tyres", "RM",
+                     "--fuel-mult", "1", "--wear-mult", "1",
                      "--sessions-dir", str(tmp_path), "--bind-port", str(port),
                      "--bind-host", "127.0.0.1"])  # fmt: skip
     err = capsys.readouterr().err
@@ -206,3 +209,22 @@ def test_live_layout_296_url(
 ) -> None:
     assert main(["live", "--keyboard", "--layout", "296", "--duration", "0.2", "--no-browser"]) == 0
     assert "live dashboard at http://127.0.0.1:8765/?layout=296" in capsys.readouterr().out
+
+
+def test_record_parser_accepts_multipliers() -> None:
+    args = build_parser().parse_args(
+        ["record", "--ps5", "1.2.3.4", "--fuel-mult", "1", "--wear-mult", "2"]
+    )
+    assert (args.fuel_mult, args.wear_mult) == (1.0, 2.0)
+
+
+def test_ask_mult_retries_until_a_number(monkeypatch: pytest.MonkeyPatch) -> None:
+    answers: Iterator[str] = iter(["x", "-1", "1"])
+    monkeypatch.setattr("builtins.input", lambda prompt="": next(answers))
+    assert _ask_mult("Fuel") == 1.0
+
+
+def test_recorded_meta_has_multipliers(tmp_path: Path) -> None:
+    assert _record(tmp_path, "--track", "Spa", "--tyres", "RM") == 0
+    meta = read_meta(next(tmp_path.iterdir()))
+    assert (meta.fuel_mult, meta.wear_mult) == (1.0, 1.0)

@@ -32,6 +32,8 @@ class SessionMeta:
     incomplete: bool = True
     stints: list[Stint] = field(default_factory=list)
     bop: str | None = None  # BoP version H/M/L, as given with --bop
+    fuel_mult: float | None = None  # race fuel multiplier (GT7 does not send it); None = unknown
+    wear_mult: float | None = None  # race tyre wear multiplier; None = unknown
 
 
 def session_dir_name(started: datetime, car_id: int | None) -> str:

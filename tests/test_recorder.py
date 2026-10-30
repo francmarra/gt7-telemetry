@@ -94,3 +94,21 @@ def test_old_meta_without_bop_reads_none(tmp_path: Path) -> None:
     data.pop("bop", None)
     (tmp_path / "meta.json").write_text(json.dumps(data), encoding="utf-8")
     assert read_meta(tmp_path).bop is None
+
+
+def test_meta_roundtrip_keeps_multipliers(tmp_path: Path) -> None:
+    meta = SessionMeta(
+        car_id=3345, track="spa", compound="RM", started_at="2026-10-10T14:32:00",
+        parser_version=PARSER_VERSION, fuel_mult=1.0, wear_mult=1.0,
+    )  # fmt: skip
+    write_meta(tmp_path, meta)
+    got = read_meta(tmp_path)
+    assert (got.fuel_mult, got.wear_mult) == (1.0, 1.0)
+
+
+def test_old_meta_without_multipliers_reads_as_none(tmp_path: Path) -> None:
+    old = {"car_id": 3531, "track": "spa", "compound": "RS", "started_at": "2026-10-27T17:56:03",
+           "parser_version": 2, "stints": [], "bop": None}  # fmt: skip
+    (tmp_path / "meta.json").write_text(json.dumps(old), encoding="utf-8")
+    got = read_meta(tmp_path)
+    assert got.fuel_mult is None and got.wear_mult is None

@@ -84,7 +84,7 @@ def grip_loss_pct_per_lap(measures: pd.DataFrame) -> float | None:
     x = used["lap"].to_numpy(dtype=float)
     y = used["grip_radius_g"].to_numpy(dtype=float)
     slope = float(np.polyfit(x, y, 1)[0])
-    return round(-slope / y[0] * 100.0, 2)
+    return round(-slope / float(y[0]) * 100.0, 2)
 
 
 def measure_session(session_dir: Path) -> SessionMeasures | str:

@@ -18,6 +18,7 @@ import numpy as np
 from gt7telemetry.analysis.export import build_measurements
 from gt7telemetry.analysis.grip import Envelope, load_envelope
 from gt7telemetry.analysis.shift import ShiftPoints, learn_shift_points
+from gt7telemetry.analysis.trackmap import fastest_lap_outline
 from gt7telemetry.capture.frame import TelemetryFrame
 from gt7telemetry.capture.udp import BIND_PORT, SEND_PORT, Capture
 from gt7telemetry.config import TyreConfig, load_tyre_config
@@ -27,7 +28,7 @@ from gt7telemetry.live.sources import ReplaySource
 from gt7telemetry.live.state import LiveState
 from gt7telemetry.recorder.session import read_meta
 from gt7telemetry.recorder.writer import FRAMES_FILE, SessionWriter
-from gt7telemetry.replay.reader import list_sessions, reparse_session
+from gt7telemetry.replay.reader import list_sessions, load_frames, reparse_session
 
 PROGRESS_SECONDS = 10.0
 LIVE_CHUNK_SECONDS = 2.0
@@ -291,6 +292,35 @@ def _export_measurements(args: argparse.Namespace) -> int:
     return 0
 
 
+def _export_map(args: argparse.Namespace) -> int:
+    out = Path(args.out)
+    if not out.parent.is_dir():
+        print(f"folder not found: {out.parent}", file=sys.stderr)
+        return 1
+    sessions = [
+        (m.car_id, load_frames(p))
+        for p in list_sessions(Path(args.sessions_dir))
+        if (p / FRAMES_FILE).exists() and (m := read_meta(p)).track == args.track
+    ]
+    outline = fastest_lap_outline(sessions)
+    if outline is None:
+        print(f"no valid lap recorded at {args.track}", file=sys.stderr)
+        return 1
+    data = {"schema": 1, "track": args.track_id, "source": "gt7-telemetry", **outline}
+    out.write_text(json.dumps(data, separators=(",", ":")) + "\n", encoding="utf-8", newline="\n")
+    print(
+        f"{args.track}: {len(outline['points'])} points, lap {outline['lap_s']} s, "
+        f"{outline['laps']} laps ({len(sessions)} sessions)"
+    )
+    if outline["other_laps"]:
+        print(
+            f"warning: {outline['other_laps']} laps of another length left out: "
+            f"a session labeled {args.track} may be another track",
+            file=sys.stderr,
+        )
+    return 0
+
+
 def _add_session_args(p: argparse.ArgumentParser) -> None:
     p.add_argument("--track", help="track name (asked if omitted)")
     p.add_argument("--tyres", help="tyre compound, e.g. RM (asked if omitted)")
@@ -342,6 +372,15 @@ def build_parser() -> argparse.ArgumentParser:
     exp.add_argument(
         "--force", action="store_true", help="write even if it empties a file with entries"
     )
+    mp = sub.add_parser("export-map", help="track outline of the fastest lap -> bop-radar map JSON")
+    mp.add_argument("--sessions-dir", default="sessions")
+    mp.add_argument("--track", required=True, help="track name as recorded, e.g. spa")
+    mp.add_argument(
+        "--track-id", required=True, help="bop-radar track id, e.g. circuit-de-spa-francorchamps"
+    )
+    mp.add_argument(
+        "--out", required=True, help="output file, e.g. ../bop-radar/site/data/maps/<id>.json"
+    )
     return parser
 
 
@@ -356,4 +395,6 @@ def main(argv: list[str] | None = None) -> int:
         return _app()
     if args.command == "export-measurements":
         return _export_measurements(args)
+    if args.command == "export-map":
+        return _export_map(args)
     return _replay(args)
